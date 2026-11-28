@@ -242,6 +242,7 @@ class CaptchaLabApp:
         self.max_files_per_run = tk.IntVar(value=settings.max_files_per_run)
         self.max_file_size_mb = tk.DoubleVar(value=settings.max_file_size_mb)
         self.auto_upload_enabled = tk.BooleanVar(value=settings.auto_upload_enabled)
+        self.upload_interval_seconds = tk.IntVar(value=settings.upload_interval_seconds)
         self.upload_monitor_status = tk.StringVar(value="آپلود خودکار منتظر شروع نشست FT است.")
         self.environment_label = tk.StringVar(
             value=ENVIRONMENT_LABELS[settings.environment]
@@ -307,7 +308,7 @@ class CaptchaLabApp:
         self._update_sample_count()
         self.root.after(100, self._poll_results)
         self.root.after(1000, self._refresh_pargar_monitor_ui)
-        self.root.after(AUTO_UPLOAD_INTERVAL_MS, self._auto_upload_tick)
+        self.root.after(self._upload_interval_ms(), self._auto_upload_tick)
         self.root.after(self._download_interval_ms(), self._auto_download_tick)
         self.root.protocol("WM_DELETE_WINDOW", self._minimize_to_tray)
         self.root.after(250, self._login)
@@ -1520,15 +1521,31 @@ class CaptchaLabApp:
             self._upload_folder,
             "فایل‌های مجاز را آپلود، نتیجه اسکن را بررسی و موارد موفق را در _uploaded بایگانی می‌کند.",
             "Primary.TButton",
-        ).grid(row=3, column=2, columnspan=2, padx=6, pady=18, sticky="ew")
+        ).grid(row=3, column=3, padx=6, pady=18, sticky="ew")
         auto_upload = ttk.Checkbutton(
             upload,
-            text="آپلود خودکار هر ۱۰ ثانیه",
+            text="آپلود خودکار",
             variable=self.auto_upload_enabled,
             command=self._toggle_auto_upload,
         )
-        auto_upload.grid(row=3, column=0, columnspan=2, padx=8, pady=18, sticky="e")
+        auto_upload.grid(row=3, column=0, padx=8, pady=18, sticky="e")
         add_tooltip(auto_upload, "هنگام اجرای Upload قبلی، اجرای جدید شروع نمی‌شود.")
+        ttk.Label(upload, text="بازه بررسی (ثانیه)", style="Card.TLabel").grid(
+            row=3, column=1, sticky="e", padx=8, pady=18
+        )
+        interval_input = ttk.Spinbox(
+            upload,
+            from_=5,
+            to=3600,
+            textvariable=self.upload_interval_seconds,
+            width=10,
+            justify="center",
+        )
+        interval_input.grid(row=3, column=2, sticky="w", padx=8, pady=18)
+        add_tooltip(
+            interval_input,
+            "فاصله بررسی خودکار فایل‌های قابل آپلود؛ مقدار مجاز ۵ تا ۳۶۰۰ ثانیه.",
+        )
         monitor_controls, self.upload_start_button, self.upload_stop_button = self._build_monitor_controls(
             upload,
             self.upload_monitor_status,
@@ -1853,6 +1870,13 @@ class CaptchaLabApp:
         ):
             self._download_available(automatic=True)
 
+    def _upload_interval_ms(self):
+        try:
+            seconds = self.upload_interval_seconds.get()
+        except tk.TclError:
+            seconds = AUTO_UPLOAD_INTERVAL_MS // 1000
+        return max(5, min(3600, seconds)) * 1000
+
     def _download_interval_ms(self):
         try:
             seconds = self.download_interval_seconds.get()
@@ -2019,7 +2043,7 @@ class CaptchaLabApp:
     def _auto_upload_tick(self):
         if self.closing:
             return
-        self.root.after(AUTO_UPLOAD_INTERVAL_MS, self._auto_upload_tick)
+        self.root.after(self._upload_interval_ms(), self._auto_upload_tick)
         if self.auto_upload_enabled.get() and not self.auto_upload_suspended:
             self._upload_folder(automatic=True)
 
@@ -2122,6 +2146,7 @@ class CaptchaLabApp:
                 max_files_per_run=self.max_files_per_run.get(),
                 max_file_size_mb=self.max_file_size_mb.get(),
                 auto_upload_enabled=self.auto_upload_enabled.get(),
+                upload_interval_seconds=self.upload_interval_seconds.get(),
                 environment=self._environment_code(),
                 download_dir=self.download_dir.get(),
                 auto_download_enabled=self.auto_download_enabled.get(),

@@ -29,6 +29,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(settings.minimum_confidence, 0.30)
         self.assertEqual(settings.login_attempts, 5)
         self.assertTrue(settings.auto_upload_enabled)
+        self.assertEqual(settings.upload_interval_seconds, 10)
         self.assertFalse(settings.auto_download_enabled)
         self.assertEqual(settings.download_interval_seconds, 10)
 
@@ -43,6 +44,7 @@ class SettingsTest(unittest.TestCase):
                 epochs=12,
                 minimum_confidence=0.8,
                 login_attempts=7,
+                upload_interval_seconds=45,
                 auto_download_enabled=True,
                 download_interval_seconds=30,
             )
@@ -55,6 +57,18 @@ class SettingsTest(unittest.TestCase):
 
         self.assertEqual(actual, expected)
 
+    def test_legacy_settings_without_upload_interval_keep_ten_second_default(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base_dir = Path(temporary)
+            (base_dir / "settings.json").write_text(
+                json.dumps({"auto_upload_enabled": False}), encoding="utf-8"
+            )
+
+            settings = load_settings(base_dir)
+
+        self.assertFalse(settings.auto_upload_enabled)
+        self.assertEqual(settings.upload_interval_seconds, 10)
+
     def test_invalid_settings_fail_closed(self):
         with tempfile.TemporaryDirectory() as temporary:
             base_dir = Path(temporary)
@@ -65,6 +79,11 @@ class SettingsTest(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "مقادیر"):
                 load_settings(base_dir)
+
+    def test_upload_interval_outside_allowed_range_is_rejected(self):
+        for seconds in (4, 3601):
+            with self.subTest(seconds=seconds), self.assertRaisesRegex(ValueError, "بازه آپلود"):
+                AppSettings(upload_interval_seconds=seconds).validate()
 
 
 @unittest.skipUnless(os.name == "nt", "Windows DPAPI is required")

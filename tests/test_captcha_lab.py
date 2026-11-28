@@ -10,7 +10,7 @@ from unittest.mock import Mock, call, patch
 import tkinter as tk
 from tkinter import ttk
 
-from captcha_lab import AUTO_SAVE_DELAY_MS, AUTO_UPLOAD_INTERVAL_MS, COLORS, CaptchaLabApp
+from captcha_lab import AUTO_SAVE_DELAY_MS, COLORS, CaptchaLabApp
 from ft_auto_uploader import open_state, process_file
 from ft_runtime import BrowserSession, RuntimeResult, capture_captcha_bytes
 from ft_runtime import load_model as load_runtime_model
@@ -209,20 +209,22 @@ class BatchCaptureTest(unittest.TestCase):
         self.assertTrue(any("ارسال نهایی موفق" in message for message in messages))
         self.assertTrue(any("در انتظار اسکن" in message for message in messages))
 
-    def test_auto_upload_ticks_every_ten_seconds_and_skips_overlap(self):
+    def test_auto_upload_uses_configured_interval_and_skips_overlap(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
         app.root = Mock()
         app.closing = False
         app.auto_upload_suspended = False
         app.auto_upload_enabled = Mock()
         app.auto_upload_enabled.get.return_value = True
+        app.upload_interval_seconds = Mock()
+        app.upload_interval_seconds.get.return_value = 30
         app._upload_folder = Mock()
 
         app._auto_upload_tick()
 
         app._upload_folder.assert_called_once_with(automatic=True)
         app.root.after.assert_called_once_with(
-            AUTO_UPLOAD_INTERVAL_MS, app._auto_upload_tick
+            30_000, app._auto_upload_tick
         )
 
         app.upload_task_id = "upload-1"
@@ -1094,12 +1096,14 @@ class OrganizationalUiTest(unittest.TestCase):
         self.assertEqual(load_settings(self.app.base_dir).captcha_submit_delay_seconds, 1.0)
         self.app.watch_dir.set("upload-folder")
         self.app.download_dir.set("download-folder")
+        self.app.upload_interval_seconds.set(25)
         self.app.captcha_submit_delay_seconds.set(3.5)
         self.app.thinclient_test_download.set(True)
         self.app._save_changed_preferences()
         settings = load_settings(self.app.base_dir)
         self.assertEqual(settings.watch_dir, "upload-folder")
         self.assertEqual(settings.download_dir, "download-folder")
+        self.assertEqual(settings.upload_interval_seconds, 25)
         self.assertEqual(settings.captcha_submit_delay_seconds, 3.5)
         self.assertTrue(settings.thinclient_test_download)
 

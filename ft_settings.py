@@ -45,6 +45,7 @@ class AppSettings:
     pargar_sender_json: str = ""
     pargar_recipients_json: str = "[]"
     pargar_process_existing: bool = False
+    upload_interval_seconds: int = 10
 
     def validate(self) -> None:
         if not 1 <= self.sequence_length <= 10:
@@ -67,6 +68,8 @@ class AppSettings:
             raise ValueError("سقف حجم فایل باید بین صفر و ۱۰۰۰۰۰ مگابایت باشد.")
         if not isinstance(self.auto_upload_enabled, bool):
             raise ValueError("وضعیت آپلود خودکار معتبر نیست.")
+        if not 5 <= self.upload_interval_seconds <= 3600:
+            raise ValueError("بازه آپلود خودکار باید بین ۵ و ۳۶۰۰ ثانیه باشد.")
         if not isinstance(self.auto_download_enabled, bool):
             raise ValueError("وضعیت دانلود خودکار معتبر نیست.")
         if not isinstance(self.thinclient_test_download, bool):
