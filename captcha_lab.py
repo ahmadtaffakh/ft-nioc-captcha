@@ -355,14 +355,16 @@ class CaptchaLabApp:
 
         self.notebook = ttk.Notebook(container)
         self.login_tab = ttk.Frame(self.notebook, padding=16)
-        self.transfer_tab = ttk.Frame(self.notebook, padding=16)
+        self.upload_tab = ttk.Frame(self.notebook, padding=16)
+        self.download_tab = ttk.Frame(self.notebook, padding=16)
         self.pargar_tab = ttk.Frame(self.notebook, padding=16)
         self.pargar_history_tab = ttk.Frame(self.notebook, padding=16)
         self.browser_tab = ttk.Frame(self.notebook, padding=16)
         self.data_tab = ttk.Frame(self.notebook, padding=16)
         self.output_tab = ttk.Frame(self.notebook, padding=16)
         self.notebook.add(self.login_tab, text="  اطلاعات ورود  ")
-        self.notebook.add(self.transfer_tab, text="  آپلود و دانلود  ")
+        self.notebook.add(self.upload_tab, text="  آپلود فایل  ")
+        self.notebook.add(self.download_tab, text="  دانلود فایل  ")
         if not self.office_mode:
             self.notebook.add(self.browser_tab, text="  اتصال و CAPTCHA  ")
             self.notebook.add(self.data_tab, text="  داده و آموزش  ")
@@ -370,12 +372,6 @@ class CaptchaLabApp:
         self.notebook.add(self.pargar_tab, text="  پرگار  ")
         self.notebook.add(self.pargar_history_tab, text="  تاریخچه پرگار  ")
         self.notebook.enable_traversal()
-        self.transfer_notebook = ttk.Notebook(self.transfer_tab)
-        self.transfer_notebook.pack(fill="both", expand=True)
-        self.upload_tab = ttk.Frame(self.transfer_notebook, padding=8)
-        self.download_tab = ttk.Frame(self.transfer_notebook, padding=8)
-        self.transfer_notebook.add(self.upload_tab, text="  آپلود فایل  ")
-        self.transfer_notebook.add(self.download_tab, text="  دانلود فایل  ")
 
         if not self.office_mode:
             self._build_browser_tab()
@@ -2323,7 +2319,7 @@ class CaptchaLabApp:
 
     def _after_start(self, message, username, password):
         self._after_login(message, username, password)
-        self.notebook.select(self.transfer_tab)
+        self.notebook.select(self.upload_tab)
         self.auto_upload_suspended = False
         self.auto_download_suspended = False
         self.auto_upload_enabled.set(True)

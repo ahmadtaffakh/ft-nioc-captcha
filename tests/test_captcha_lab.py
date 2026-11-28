@@ -69,6 +69,23 @@ class CaptchaCaptureTest(unittest.TestCase):
 
 
 class BatchCaptureTest(unittest.TestCase):
+    def test_successful_start_opens_main_upload_tab(self):
+        app = CaptchaLabApp.__new__(CaptchaLabApp)
+        app._after_login = Mock()
+        app.notebook = Mock()
+        app.upload_tab = object()
+        app.auto_upload_enabled = Mock()
+        app.auto_download_enabled = Mock()
+        app._save_preferences = Mock()
+        app._upload_folder = Mock()
+        app._download_available = Mock()
+
+        app._after_start("ورود موفق", "user", "password")
+
+        app.notebook.select.assert_called_once_with(app.upload_tab)
+        app._upload_folder.assert_called_once_with(automatic=True)
+        app._download_available.assert_called_once_with(automatic=True)
+
     def test_pargar_preflight_runs_before_connection_validation(self):
         from ft_settings import AppSettings
 
@@ -1058,7 +1075,8 @@ class OrganizationalUiTest(unittest.TestCase):
             names,
             [
                 "اطلاعات ورود",
-                "آپلود و دانلود",
+                "آپلود فایل",
+                "دانلود فایل",
                 "اتصال و CAPTCHA",
                 "داده و آموزش",
                 "خروجی و گزارش",
@@ -1066,11 +1084,9 @@ class OrganizationalUiTest(unittest.TestCase):
                 "تاریخچه پرگار",
             ],
         )
-        nested = self.app.transfer_notebook
-        self.assertEqual(
-            [nested.tab(tab, "text").strip() for tab in nested.tabs()],
-            ["آپلود فایل", "دانلود فایل"],
-        )
+        self.assertEqual(self.app.upload_tab.master, self.app.notebook)
+        self.assertEqual(self.app.download_tab.master, self.app.notebook)
+        self.assertFalse(hasattr(self.app, "transfer_notebook"))
 
     def test_valid_form_changes_are_saved_automatically(self):
         self.assertEqual(load_settings(self.app.base_dir).captcha_submit_delay_seconds, 1.0)
@@ -1211,8 +1227,8 @@ class OfficeUiTest(unittest.TestCase):
                 self.assertEqual(
                     names,
                     [
-                        "اطلاعات ورود", "آپلود و دانلود", "خروجی و گزارش",
-                        "پرگار", "تاریخچه پرگار",
+                        "اطلاعات ورود", "آپلود فایل", "دانلود فایل",
+                        "خروجی و گزارش", "پرگار", "تاریخچه پرگار",
                     ],
                 )
                 self.assertIn("FT Office", root.title())
