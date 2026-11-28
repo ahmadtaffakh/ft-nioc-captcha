@@ -413,6 +413,34 @@ class BatchCaptureTest(unittest.TestCase):
         )
         app.download_dir.set.assert_not_called()
 
+    def test_upload_folder_can_be_opened_with_shared_validation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = CaptchaLabApp.__new__(CaptchaLabApp)
+            app.watch_dir = Mock(**{"get.return_value": temporary})
+            app._log = Mock()
+
+            with patch("captcha_lab.os.startfile") as startfile:
+                app._open_upload_folder()
+
+        startfile.assert_called_once_with(Path(temporary).resolve())
+        app._log.assert_called_once_with("success", "پوشه ورودی آپلود باز شد.")
+
+    def test_open_folder_rejects_missing_directory(self):
+        app = CaptchaLabApp.__new__(CaptchaLabApp)
+        app.watch_dir = Mock(**{"get.return_value": "missing-folder"})
+        app._log = Mock()
+
+        with (
+            patch("captcha_lab.os.startfile") as startfile,
+            patch("captcha_lab.messagebox.showerror") as showerror,
+        ):
+            app._open_upload_folder()
+
+        startfile.assert_not_called()
+        message = "ابتدا پوشه ورودی آپلود معتبر انتخاب کنید."
+        app._log.assert_called_once_with("error", message)
+        showerror.assert_called_once_with("خطا", message)
+
     def test_empty_upload_folder_is_not_treated_as_current_directory(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
         app.upload_task_id = None

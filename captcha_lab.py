@@ -1482,12 +1482,21 @@ class CaptchaLabApp:
         folder_entry = ttk.Entry(upload, textvariable=self.watch_dir, justify="left")
         folder_entry.grid(row=1, column=1, columnspan=2, sticky="ew", padx=8, pady=10)
         add_tooltip(folder_entry, "فقط فایل‌های ریشه این پوشه بررسی می‌شوند؛ زیرپوشه‌ها نادیده گرفته می‌شوند.")
+        folder_actions = ttk.Frame(upload, style="Card.TFrame")
+        folder_actions.grid(row=1, column=3, padx=6, pady=10, sticky="ew")
+        folder_actions.columnconfigure((0, 1), weight=1, uniform="upload_folder")
         self._button(
-            upload,
+            folder_actions,
             "انتخاب پوشه",
             self._choose_upload_folder,
             "پوشه حاوی فایل‌های آماده ارسال را انتخاب می‌کند.",
-        ).grid(row=1, column=3, padx=6, pady=10, sticky="ew")
+        ).grid(row=0, column=1, padx=(3, 0), sticky="ew")
+        self._button(
+            folder_actions,
+            "بازکردن پوشه",
+            self._open_upload_folder,
+            "پوشه ورودی فعلی آپلود را در File Explorer باز می‌کند.",
+        ).grid(row=0, column=0, padx=(0, 3), sticky="ew")
         ttk.Label(upload, text="حداکثر فایل در هر اجرا", style="Card.TLabel").grid(
             row=2, column=0, sticky="e", padx=8, pady=10
         )
@@ -1713,19 +1722,27 @@ class CaptchaLabApp:
         )
 
     def _open_download_folder(self):
-        destination = _existing_directory(self.download_dir.get())
-        if destination is None:
-            message = "ابتدا پوشه مقصد معتبر انتخاب کنید."
+        self._open_folder(self.download_dir, "مقصد دانلود")
+
+    def _open_upload_folder(self):
+        self._open_folder(self.watch_dir, "ورودی آپلود")
+
+    def _open_folder(self, variable, label):
+        folder = _existing_directory(variable.get())
+        if folder is None:
+            message = f"ابتدا پوشه {label} معتبر انتخاب کنید."
         else:
             try:
-                os.startfile(destination.resolve())
+                os.startfile(folder.resolve())
             except OSError as error:
-                message = f"بازکردن پوشه مقصد ناموفق بود: {error}"
+                message = f"بازکردن پوشه {label} ناموفق بود: {error}"
             else:
-                self._log("success", "پوشه مقصد دانلود باز شد.")
-                return
+                message = f"پوشه {label} باز شد."
+                self._log("success", message)
+                return True
         self._log("error", message)
         messagebox.showerror("خطا", message)
+        return False
 
     def _choose_folder(self, variable, title: str) -> bool:
         initial = _existing_directory(variable.get())
