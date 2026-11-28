@@ -558,9 +558,7 @@ def _upload_file(page, path: Path, environment: str) -> str:
     if response.url.split("?", 1)[0].endswith(INTRANET_UPLOAD_RESPONSE_SUFFIX):
         if not isinstance(payload, dict) or payload.get("isSuccess") is not True:
             raise RuntimeError("سرویس اینترانت موفقیت آپلود را تأیید نکرد.")
-        raise RuntimeError(
-            "سرویس اینترانت دریافت فایل را تأیید کرد، اما سلامت اسکن و ثبت در صف نهایی تأیید نشد."
-        )
+        return tagged_transfer_name(path.name, environment)
     scan_file_id = payload.get("scanFileId")
     if not scan_file_id:
         raise RuntimeError("Upload response did not contain scanFileId")
@@ -607,6 +605,37 @@ def queue_clean_file(request_context, item: dict) -> None:
         raise RuntimeError(f"Queue request failed with HTTP {response.status}")
 
 
+def confirm_intranet_upload(
+    list_items,
+    previous_ids: set[str],
+    remote_name: str,
+    expected_size: int,
+    *,
+    attempts: int = 10,
+    delay_seconds: float = 1.0,
+) -> str:
+    for attempt in range(attempts):
+        matches = []
+        for item in list_items():
+            remote_id = str(item.get("id") or "")
+            listed_name = f"{item.get('name') or ''}{item.get('extension') or ''}"
+            if (
+                remote_id
+                and remote_id not in previous_ids
+                and item.get("directory") is False
+                and listed_name == remote_name
+                and int(item.get("size") or 0) == expected_size
+            ):
+                matches.append(remote_id)
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise RuntimeError("بیش از یک فایل جدید مطابق در فهرست اینترانت پیدا شد.")
+        if attempt + 1 < attempts:
+            time.sleep(delay_seconds)
+    raise RuntimeError("فایل جدید در فهرست پوشه اینترانت تأیید نشد.")
+
+
 def process_file(
     connection,
     context,
@@ -618,6 +647,7 @@ def process_file(
     environment: str = "",
     *,
     reported_downloads: set[str] | None = None,
+    list_intranet_items=None,
 ) -> str:
     validate_environment(environment)
     _write_network_debug(
@@ -650,6 +680,13 @@ def process_file(
 
     scan_file_id = row[0] if row else None
     if not scan_file_id:
+        previous_intranet_ids = None
+        if environment == "intranet" and list_intranet_items is not None:
+            previous_intranet_ids = {
+                str(item.get("id"))
+                for item in list_intranet_items()
+                if item.get("id")
+            }
         claim = connection.execute(
             """
             INSERT OR IGNORE INTO uploads (fingerprint, source_path, status, updated_at)
@@ -666,6 +703,19 @@ def process_file(
             save_state(connection, file_hash, path, "", "unsupported")
             _report(emit, "warning", f"پسوند فایل در FT مجاز نیست؛ از فایل عبور شد: {path.name}")
             return "unsupported"
+        if environment == "intranet":
+            if list_intranet_items is None or previous_intranet_ids is None:
+                raise RuntimeError("فهرست پوشه برای تأیید آپلود اینترانت در دسترس نیست.")
+            remote_id = confirm_intranet_upload(
+                list_intranet_items,
+                previous_intranet_ids,
+                scan_file_id,
+                path.stat().st_size,
+            )
+            save_state(connection, file_hash, path, remote_id, "queued")
+            archived = archive_file(path, archive_dir)
+            _report(emit, "success", f"آپلود در فهرست اینترانت تأیید و بایگانی شد: {archived.name}")
+            return "queued"
         save_state(connection, file_hash, path, scan_file_id, "uploaded")
         _report(emit, "info", f"آپلود شد و در انتظار اسکن است: {path.name}")
 

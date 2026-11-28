@@ -654,6 +654,51 @@ class BatchCaptureTest(unittest.TestCase):
             wait.assert_not_called()
             self.assertEqual(result, {"processed": 0, "failed": 0, "oversized": 0})
 
+    def test_intranet_upload_uses_verified_root_listing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            folder = base / "inbox"
+            folder.mkdir()
+            source = folder / "report.pdf"
+            source.write_bytes(b"payload")
+            session = BrowserSession(base / "profile", queue.Queue())
+            session.page = Mock()
+            session.context = Mock()
+            listed = {
+                "id": "remote-1", "groupId": "group-1", "parentId": None,
+                "name": "__FT_IN__report", "extension": ".pdf",
+                "size": 7, "directory": False,
+            }
+
+            def process(*args, **kwargs):
+                self.assertEqual(kwargs["list_intranet_items"](), [listed])
+                return "queued"
+
+            try:
+                with (
+                    patch.object(session, "_ensure_file_manager"),
+                    patch.object(
+                        session, "_open_upload_root",
+                        return_value=("group-1", {"items": [], "totalCount": 0}),
+                    ) as open_root,
+                    patch.object(
+                        session, "_transfer_file_manager",
+                        return_value=("https://ft.example/api/", {}),
+                    ),
+                    patch.object(session, "_file_manager_items", return_value=[listed]) as items,
+                    patch("ft_runtime.process_file", side_effect=process) as process_mock,
+                ):
+                    result = session.upload_folder(folder, 0, 0, "intranet")
+            finally:
+                session.executor.shutdown(wait=False, cancel_futures=True)
+
+        self.assertEqual(result["processed"], 1)
+        open_root.assert_called_once_with()
+        items.assert_called_once_with(
+            "https://ft.example/api/", {}, "group-1", None
+        )
+        process_mock.assert_called_once()
+
     def test_fava_folder_is_created_once_and_resolved_by_listing(self):
         with tempfile.TemporaryDirectory() as temporary:
             session = BrowserSession(Path(temporary), queue.Queue(), use_fava=True)

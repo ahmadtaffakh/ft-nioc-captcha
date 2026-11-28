@@ -440,6 +440,11 @@ class BrowserSession:
 
         validate_environment(environment)
         self._ensure_file_manager(login_timeout_minutes)
+        intranet_upload_items = None
+        upload_group_id = None
+        upload_parent_id = None
+        if environment == "intranet" and not self.use_fava:
+            upload_group_id, _ = self._open_upload_root()
         if self.use_fava:
             group_id = None
             try:
@@ -455,15 +460,38 @@ class BrowserSession:
                     headers, group_id, create=True, api_base=api_base, root_items=root_items
                 )
                 self._open_fava_folder(folder_id, group_id)
+                if environment == "intranet":
+                    upload_group_id, upload_parent_id = group_id, folder_id
             except Exception as error:
                 self._emit("warning", f"پوشه فاوا در دسترس نیست. آپلود از ریشه ادامه می‌یابد. {error}")
-                if environment == "intranet" and (group_id is None or self.page.url != FILE_MANAGER_URL):
-                    self._open_upload_root()
+                if environment == "intranet":
+                    if group_id is None or self.page.url != FILE_MANAGER_URL:
+                        upload_group_id, _ = self._open_upload_root()
+                    else:
+                        upload_group_id = group_id
+                    upload_parent_id = None
                 elif self.page.url != FILE_MANAGER_URL:
                     self.page.goto(FILE_MANAGER_URL, wait_until="domcontentloaded")
                 self._ensure_file_manager(login_timeout_minutes)
                 if self.page.url != FILE_MANAGER_URL:
                     raise RuntimeError("مسیر ریشه مدیریت فایل برای آپلود قابل تأیید نیست.")
+
+        if environment == "intranet":
+            api_base, headers = self._transfer_file_manager(environment)
+
+            def intranet_upload_items():
+                items = list(
+                    self._file_manager_items(
+                        api_base, headers, upload_group_id, upload_parent_id
+                    )
+                )
+                if any(
+                    str(item.get("groupId") or upload_group_id) != str(upload_group_id)
+                    or (item.get("parentId") or None) != upload_parent_id
+                    for item in items
+                ):
+                    raise RuntimeError("فهرست پوشه مقصد آپلود اینترانت قابل تأیید نیست.")
+                return items
 
         connection = open_state(self.profile_dir.parent / "state.db")
         failed = 0
@@ -487,6 +515,7 @@ class BrowserSession:
                         self._emit,
                         environment,
                         reported_downloads=self._reported_downloads,
+                        list_intranet_items=intranet_upload_items,
                     )
                     if outcome == "downloaded":
                         already_downloaded += 1

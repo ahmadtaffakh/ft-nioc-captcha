@@ -1,13 +1,14 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, Mock, call, patch
+from unittest.mock import ANY, MagicMock, Mock, call, patch
 
 from ft_auto_uploader import (
     _build_api_console_script,
     _build_upload_console_script,
     _multipart_file_field,
     _write_network_debug,
+    confirm_intranet_upload,
     find_ready_files,
     list_upload_history,
     open_state,
@@ -171,6 +172,89 @@ class ScanResultTest(unittest.TestCase):
 
 
 class UploadInteractionTest(unittest.TestCase):
+    def test_intranet_upload_is_confirmed_by_one_new_matching_listing_item(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            source = folder / "report.pdf"
+            source.write_bytes(b"payload")
+            old_item = {
+                "id": "old-id", "name": "__FT_IN__report", "extension": ".pdf",
+                "size": 7, "directory": False,
+            }
+            new_item = {**old_item, "id": "new-id"}
+            list_items = Mock(side_effect=[[old_item], [old_item, new_item]])
+            connection = open_state(folder / "state.db")
+            try:
+                with (
+                    patch("ft_auto_uploader._write_network_debug"),
+                    patch("ft_auto_uploader.upload_file", return_value="__FT_IN__report.pdf"),
+                    patch("ft_auto_uploader.wait_for_scan") as scan,
+                ):
+                    result = process_file(
+                        connection, Mock(), Mock(), source, folder / "_uploaded", 30,
+                        environment="intranet", list_intranet_items=list_items,
+                    )
+                row = connection.execute(
+                    "SELECT scan_file_id, status FROM uploads"
+                ).fetchone()
+                archived = (folder / "_uploaded" / "report.pdf").exists()
+                source_exists = source.exists()
+            finally:
+                connection.close()
+
+        self.assertEqual(result, "queued")
+        self.assertEqual(row, ("new-id", "queued"))
+        self.assertEqual(list_items.call_count, 2)
+        scan.assert_not_called()
+        self.assertTrue(archived)
+        self.assertFalse(source_exists)
+
+    def test_intranet_listing_confirmation_rejects_ambiguous_matches(self):
+        matching = {
+            "name": "__FT_IN__report", "extension": ".pdf",
+            "size": 7, "directory": False,
+        }
+        list_items = Mock(return_value=[
+            {**matching, "id": "new-1"},
+            {**matching, "id": "new-2"},
+        ])
+
+        with self.assertRaisesRegex(RuntimeError, "بیش از یک"):
+            confirm_intranet_upload(
+                list_items, set(), "__FT_IN__report.pdf", 7,
+                attempts=1, delay_seconds=0,
+            )
+
+    def test_intranet_missing_new_listing_item_stays_pending(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            source = folder / "report.pdf"
+            source.write_bytes(b"payload")
+            old_item = {
+                "id": "old-id", "name": "__FT_IN__report", "extension": ".pdf",
+                "size": 7, "directory": False,
+            }
+            list_items = Mock(return_value=[old_item])
+            connection = open_state(folder / "state.db")
+            try:
+                with (
+                    patch("ft_auto_uploader._write_network_debug"),
+                    patch("ft_auto_uploader.upload_file", return_value="__FT_IN__report.pdf"),
+                    patch("ft_auto_uploader.time.sleep"),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "تأیید نشد"):
+                        process_file(
+                            connection, Mock(), Mock(), source, folder / "_uploaded", 30,
+                            environment="intranet", list_intranet_items=list_items,
+                        )
+                status = connection.execute("SELECT status FROM uploads").fetchone()[0]
+            finally:
+                connection.close()
+
+            self.assertEqual(status, "upload_pending")
+            self.assertTrue(source.exists())
+            self.assertFalse((folder / "_uploaded").exists())
+
     def test_ambiguous_upload_is_not_retried_after_restart_and_rename(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
@@ -262,6 +346,40 @@ class UploadInteractionTest(unittest.TestCase):
         confirmation_button.get_by_role.assert_called_once_with("button", name="اسکن", exact=True)
         confirmation_button.get_by_role.return_value.click.assert_called_once_with()
         self.assertEqual(result, "scan-1")
+
+    def test_intranet_upload_returns_tagged_name_for_listing_confirmation(self):
+        page = Mock()
+        upload_button = Mock()
+        confirmation_button = Mock()
+        page.locator.side_effect = [upload_button, confirmation_button]
+
+        chooser_context = MagicMock()
+        chooser_event = Mock()
+        chooser = Mock()
+        chooser_event.value = chooser
+        chooser_context.__enter__.return_value = chooser_event
+        page.expect_file_chooser.return_value = chooser_context
+
+        response = Mock(ok=True)
+        response.url = "https://ft.nioc.ir/filemanager-api/api/v1/File/AddCustomFile"
+        response.request.method = "POST"
+        response.request.url = response.url
+        response.json.return_value = {"isSuccess": True}
+        page.on.side_effect = lambda _event, handler: handler(response)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "document.pdf"
+            source.write_bytes(b"document")
+            with (
+                patch("ft_auto_uploader._multipart_file_field", return_value="file"),
+                patch("ft_auto_uploader._write_network_debug"),
+            ):
+                result = upload_file(page, source, "intranet")
+
+        self.assertEqual(result, "__FT_IN__document.pdf")
+        confirmation_button.get_by_role.assert_called_once_with(
+            "button", name=ANY, exact=True
+        )
 
     def test_failed_upload_cancels_visible_dialog(self):
         page = Mock()
