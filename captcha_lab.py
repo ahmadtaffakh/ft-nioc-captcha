@@ -242,6 +242,7 @@ class CaptchaLabApp:
         self.max_files_per_run = tk.IntVar(value=settings.max_files_per_run)
         self.max_file_size_mb = tk.DoubleVar(value=settings.max_file_size_mb)
         self.auto_upload_enabled = tk.BooleanVar(value=settings.auto_upload_enabled)
+        self.upload_monitor_status = tk.StringVar(value="آپلود خودکار منتظر شروع نشست FT است.")
         self.environment_label = tk.StringVar(
             value=ENVIRONMENT_LABELS[settings.environment]
         )
@@ -249,6 +250,7 @@ class CaptchaLabApp:
         self.auto_download_enabled = tk.BooleanVar(
             value=settings.auto_download_enabled
         )
+        self.download_monitor_status = tk.StringVar(value="دانلود خودکار منتظر شروع نشست FT است.")
         self.thinclient_test_download = tk.BooleanVar(value=settings.thinclient_test_download)
         self.download_interval_seconds = tk.IntVar(
             value=settings.download_interval_seconds
@@ -554,6 +556,45 @@ class CaptchaLabApp:
         button = ttk.Button(parent, text=text, command=command, style=style)
         add_tooltip(button, tooltip)
         return button
+
+    def _build_monitor_controls(self, parent, status_variable, start_command, stop_command,
+                                start_tooltip, stop_tooltip):
+        controls = ttk.Frame(parent)
+        ttk.Label(
+            controls,
+            textvariable=status_variable,
+            anchor="e",
+            font=("Tahoma", 9, "bold"),
+        ).grid(row=0, column=2, sticky="ew", padx=(8, 4))
+        start_button = self._button(
+            controls, "شروع خودکار", start_command, start_tooltip, "Primary.TButton"
+        )
+        stop_button = self._button(
+            controls, "توقف خودکار", stop_command, stop_tooltip
+        )
+        start_button.grid(row=0, column=1, sticky="ew", padx=4)
+        stop_button.grid(row=0, column=0, sticky="ew", padx=4)
+        controls.columnconfigure(2, weight=1)
+        controls.columnconfigure((0, 1), weight=0, uniform="monitor_actions")
+        stop_button.state(["disabled"])
+        return controls, start_button, stop_button
+
+    @staticmethod
+    def _set_monitor_controls(status_variable, start_button, stop_button, active, message):
+        status_variable.set(message)
+        start_button.state(["disabled"] if active else ["!disabled"])
+        stop_button.state(["!disabled"] if active else ["disabled"])
+
+    def _update_transfer_monitor_ui(self, transfer, active, message):
+        status_variable = getattr(self, f"{transfer}_monitor_status", None)
+        start_button = getattr(self, f"{transfer}_start_button", None)
+        stop_button = getattr(self, f"{transfer}_stop_button", None)
+        if status_variable is not None and start_button is not None and stop_button is not None:
+            self._set_monitor_controls(
+                status_variable, start_button, stop_button, active, message
+            )
+        elif status_variable is not None:
+            status_variable.set(message)
 
     def _build_browser_tab(self):
         connection = ttk.LabelFrame(
@@ -950,16 +991,15 @@ class CaptchaLabApp:
         ttk.Entry(message, textvariable=self.pargar_message_template, justify="right").pack(fill="x", pady=4)
         ttk.Label(message, text="از {filename} برای درج نام کامل فایل استفاده کنید.", style="StatusMuted.TLabel").pack(anchor="e")
 
-        actions = ttk.Frame(self.pargar_tab)
+        actions, self.pargar_start_button, self.pargar_stop_button = self._build_monitor_controls(
+            self.pargar_tab,
+            self.pargar_monitor_status,
+            self._start_pargar_monitor,
+            self._stop_pargar_monitor,
+            "ارسال خودکار فایل‌های پایدار و جدید را آغاز می‌کند.",
+            "پایش پوشه پرگار را پس از پایان عملیات جاری متوقف می‌کند.",
+        )
         actions.pack(fill="x", pady=(4, 0))
-        self.pargar_start_button = self._button(actions, "شروع پایش", self._start_pargar_monitor,
-                                                "ارسال خودکار فایل‌های پایدار و جدید را آغاز می‌کند.", "Primary.TButton")
-        self.pargar_stop_button = self._button(actions, "توقف پایش", self._stop_pargar_monitor,
-                                               "پایش پوشه پرگار را متوقف می‌کند.")
-        self.pargar_start_button.pack(side="right", padx=4)
-        self.pargar_stop_button.pack(side="right", padx=4)
-        self.pargar_stop_button.state(["disabled"])
-        ttk.Label(actions, textvariable=self.pargar_monitor_status, style="StatusMuted.TLabel").pack(side="left", padx=8)
         test_actions = ttk.Frame(self.pargar_tab)
         test_actions.pack(fill="x", pady=4)
         self._button(test_actions, "ارسال آزمایشی ZIP", self._send_pargar_test_zip,
@@ -1489,12 +1529,21 @@ class CaptchaLabApp:
         )
         auto_upload.grid(row=3, column=0, columnspan=2, padx=8, pady=18, sticky="e")
         add_tooltip(auto_upload, "هنگام اجرای Upload قبلی، اجرای جدید شروع نمی‌شود.")
+        monitor_controls, self.upload_start_button, self.upload_stop_button = self._build_monitor_controls(
+            upload,
+            self.upload_monitor_status,
+            self._start_auto_upload,
+            self._stop_auto_upload,
+            "آپلود خودکار را فعال می‌کند و یک چرخه را بلافاصله آغاز می‌کند.",
+            "پایش آپلود را پس از پایان فایل یا چرخه جاری متوقف می‌کند.",
+        )
+        monitor_controls.grid(row=4, column=0, columnspan=4, sticky="ew", padx=8, pady=(4, 8))
         ttk.Label(
             upload,
             text="فایل‌های موقت نادیده گرفته می‌شوند. فقط نتیجه صریحاً سالم به مرحله نهایی ارسال می‌شود.",
             style="MutedCard.TLabel",
             anchor="e",
-        ).grid(row=4, column=0, columnspan=4, sticky="ew", padx=8, pady=(8, 2))
+        ).grid(row=5, column=0, columnspan=4, sticky="ew", padx=8, pady=(8, 2))
         upload.columnconfigure(1, weight=1)
         upload.columnconfigure(2, weight=1)
         upload.columnconfigure(3, weight=1)
@@ -1594,16 +1643,20 @@ class CaptchaLabApp:
         )
         download_actions = ttk.Frame(card, style="Card.TFrame")
         download_actions.grid(row=6, column=0, columnspan=3, sticky="e", padx=8, pady=(0, 6))
-        download_actions.columnconfigure((0, 1), weight=1, uniform="download_actions")
         self._button(
             download_actions, "حذف فایل‌های ابری فاوا", self._preview_fava_cleanup,
             "تعداد فایل‌های مستقیم پوشه فاوا را در تین‌کلاینت پیش از حذف نشان می‌دهد.",
             "Danger.TButton",
-        ).grid(row=0, column=1, sticky="ew", padx=4)
-        self._button(
-            download_actions, "شروع دانلود", self._start_auto_download,
-            "دانلود خودکار را آغاز یا از سر می‌گیرد.", "Primary.TButton",
         ).grid(row=0, column=0, sticky="ew", padx=4)
+        monitor_controls, self.download_start_button, self.download_stop_button = self._build_monitor_controls(
+            card,
+            self.download_monitor_status,
+            self._start_auto_download,
+            self._stop_auto_download,
+            "دانلود خودکار را فعال می‌کند و یک چرخه را بلافاصله آغاز می‌کند.",
+            "پایش دانلود را پس از پایان فایل یا چرخه جاری متوقف می‌کند.",
+        )
+        monitor_controls.grid(row=7, column=0, columnspan=3, sticky="ew", padx=8, pady=(2, 6))
         self.download_tree = ttk.Treeview(
             card,
             columns=("name", "size", "origin"),
@@ -1811,7 +1864,12 @@ class CaptchaLabApp:
         self.auto_download_suspended = False
         self.auto_download_warning = None
         self._save_preferences(announce=False)
-        state = "فعال" if self.auto_download_enabled.get() else "غیرفعال"
+        enabled = self.auto_download_enabled.get()
+        state = "فعال" if enabled else "غیرفعال"
+        self._update_transfer_monitor_ui(
+            "download", enabled,
+            f"دانلود خودکار {state} است.",
+        )
         self._log("info", f"دانلود خودکار {state} شد.")
 
     def _toggle_test_download(self):
@@ -1824,7 +1882,22 @@ class CaptchaLabApp:
             self.auto_download_enabled.set(True)
         self.auto_download_suspended = False
         self.auto_download_warning = None
+        self._update_transfer_monitor_ui(
+            "download", True, "دانلود خودکار فعال است؛ در حال شروع چرخه..."
+        )
+        self._log("info", "دانلود خودکار شروع شد.")
         self._download_available(automatic=True)
+
+    def _stop_auto_download(self):
+        self.auto_download_enabled.set(False)
+        self.auto_download_suspended = True
+        message = (
+            "دانلود خودکار پس از پایان چرخه جاری متوقف می‌شود."
+            if self.download_task_id is not None
+            else "دانلود خودکار متوقف است."
+        )
+        self._update_transfer_monitor_ui("download", False, message)
+        self._log("info", message)
 
     def _auto_download_tick(self):
         if self.closing:
@@ -1849,6 +1922,9 @@ class CaptchaLabApp:
             warning = "ابتدا پوشه مقصد معتبر انتخاب کنید."
         if warning:
             if automatic:
+                self._update_transfer_monitor_ui(
+                    "download", True, f"دانلود خودکار منتظر است: {warning}"
+                )
                 if self.auto_download_warning != warning:
                     self._log("warning", f"دانلود خودکار منتظر است: {warning}")
                     self.auto_download_warning = warning
@@ -1858,6 +1934,10 @@ class CaptchaLabApp:
         self.auto_download_warning = None
         self._save_preferences(announce=False)
         self.download_cancelled = threading.Event()
+        if automatic:
+            self._update_transfer_monitor_ui(
+                "download", True, "چرخه دانلود خودکار در حال اجرا است."
+            )
         self.download_task_id = self._submit(
             "auto_download_files" if automatic else "download_available_files",
             self.browser.download_available_files,
@@ -1871,13 +1951,29 @@ class CaptchaLabApp:
         )
 
     def _after_auto_download(self, result):
+        active = not self.auto_download_suspended and (
+            self.auto_download_enabled.get() or self._same_origin_download_enabled()
+        )
+        if not active:
+            self._update_transfer_monitor_ui(
+                "download", False, "دانلود خودکار متوقف است."
+            )
         if not result["downloaded"] and not result["failed"]:
+            if active:
+                self._update_transfer_monitor_ui(
+                    "download", True, "دانلود خودکار فعال است؛ فایل جدیدی پیدا نشد."
+                )
             return
         message = (
             f"دانلود خودکار تمام شد؛ موفق: {result['downloaded']}، "
             f"تکراری: {result['skipped']}، خطا: {result['failed']}"
         )
         self.status.set(message)
+        if active:
+            self._update_transfer_monitor_ui(
+                "download", True,
+                f"دانلود خودکار فعال است؛ موفق: {result['downloaded']}، خطا: {result['failed']}",
+            )
         self._log("success" if not result["failed"] else "warning", message)
 
     def _choose_upload_folder(self):
@@ -1891,8 +1987,34 @@ class CaptchaLabApp:
         self.auto_upload_suspended = False
         self.auto_upload_warning = None
         self._save_preferences(announce=False)
-        state = "فعال" if self.auto_upload_enabled.get() else "غیرفعال"
+        enabled = self.auto_upload_enabled.get()
+        state = "فعال" if enabled else "غیرفعال"
+        self._update_transfer_monitor_ui(
+            "upload", enabled,
+            f"آپلود خودکار {state} است.",
+        )
         self._log("info", f"آپلود خودکار {state} شد.")
+
+    def _start_auto_upload(self):
+        self.auto_upload_enabled.set(True)
+        self.auto_upload_suspended = False
+        self.auto_upload_warning = None
+        self._update_transfer_monitor_ui(
+            "upload", True, "آپلود خودکار فعال است؛ در حال شروع چرخه..."
+        )
+        self._log("info", "آپلود خودکار شروع شد.")
+        self._upload_folder(automatic=True)
+
+    def _stop_auto_upload(self):
+        self.auto_upload_enabled.set(False)
+        self.auto_upload_suspended = True
+        message = (
+            "آپلود خودکار پس از پایان چرخه جاری متوقف می‌شود."
+            if self.upload_task_id is not None
+            else "آپلود خودکار متوقف است."
+        )
+        self._update_transfer_monitor_ui("upload", False, message)
+        self._log("info", message)
 
     def _auto_upload_tick(self):
         if self.closing:
@@ -1919,6 +2041,9 @@ class CaptchaLabApp:
         if folder is None:
             if automatic:
                 warning = str(folder)
+                self._update_transfer_monitor_ui(
+                    "upload", True, "آپلود خودکار منتظر انتخاب پوشه معتبر است."
+                )
                 if self.auto_upload_warning != warning:
                     self._log("warning", "آپلود خودکار منتظر انتخاب یک پوشه معتبر است.")
                     self.auto_upload_warning = warning
@@ -1932,6 +2057,9 @@ class CaptchaLabApp:
         environment = self._environment_code()
         if not environment:
             if automatic:
+                self._update_transfer_monitor_ui(
+                    "upload", True, "آپلود خودکار منتظر تعیین محیط اجرا است."
+                )
                 if self.auto_upload_warning != "environment":
                     self._log("warning", "آپلود خودکار تا تعیین محیط اجرا متوقف است.")
                     self.auto_upload_warning = "environment"
@@ -1951,6 +2079,10 @@ class CaptchaLabApp:
                 folder, max_files, max_size, environment, automatic=automatic
             )
 
+        if automatic:
+            self._update_transfer_monitor_ui(
+                "upload", True, "چرخه آپلود خودکار در حال اجرا است."
+            )
         self.upload_task_id = self._submit(
             operation,
             upload,
@@ -2324,6 +2456,12 @@ class CaptchaLabApp:
         self.auto_download_suspended = False
         self.auto_upload_enabled.set(True)
         self.auto_download_enabled.set(True)
+        self._update_transfer_monitor_ui(
+            "upload", True, "آپلود خودکار فعال است؛ در حال شروع چرخه..."
+        )
+        self._update_transfer_monitor_ui(
+            "download", True, "دانلود خودکار فعال است؛ در حال شروع چرخه..."
+        )
         self._save_preferences(announce=False)
         self._upload_folder(automatic=True)
         self._download_available(automatic=True)
@@ -2383,8 +2521,23 @@ class CaptchaLabApp:
                 self._log("error", f"{operation}: {payload}")
                 if operation == "auto_download_files":
                     self.status.set("چرخهٔ دانلود ناموفق بود. پایش در نوبت بعد ادامه دارد.")
+                    active = not self.auto_download_suspended and (
+                        self.auto_download_enabled.get() or self._same_origin_download_enabled()
+                    )
+                    self._update_transfer_monitor_ui(
+                        "download", active,
+                        "دانلود خودکار فعال است؛ چرخه قبلی ناموفق بود."
+                        if active else "دانلود خودکار متوقف است.",
+                    )
                 elif operation == "login":
                     self.status.set("ورود FT ناموفق بود؛ پایش پرگار مستقل ادامه دارد.")
+                elif operation == "auto_upload_folder":
+                    active = self.auto_upload_enabled.get() and not self.auto_upload_suspended
+                    self._update_transfer_monitor_ui(
+                        "upload", active,
+                        "آپلود خودکار فعال است؛ چرخه قبلی ناموفق بود."
+                        if active else "آپلود خودکار متوقف است.",
+                    )
                 elif operation != "auto_upload_folder":
                     messagebox.showerror("خطا", payload)
                 continue
@@ -2442,6 +2595,13 @@ class CaptchaLabApp:
                 if payload.get("downloaded_only") or (
                     operation == "auto_upload_folder" and not any(payload.values())
                 ):
+                    if operation == "auto_upload_folder":
+                        active = self.auto_upload_enabled.get() and not self.auto_upload_suspended
+                        self._update_transfer_monitor_ui(
+                            "upload", active,
+                            "آپلود خودکار فعال است؛ فایل جدیدی پیدا نشد."
+                            if active else "آپلود خودکار متوقف است.",
+                        )
                     continue
                 message = (
                     f"اجرای آپلود تمام شد؛ پردازش: {payload['processed']}، "
@@ -2452,6 +2612,13 @@ class CaptchaLabApp:
                     if operation == "auto_upload_folder":
                         message += "؛ پایش در نوبت بعد ادامه دارد"
                 self.status.set(message)
+                if operation == "auto_upload_folder":
+                    active = self.auto_upload_enabled.get() and not self.auto_upload_suspended
+                    self._update_transfer_monitor_ui(
+                        "upload", active,
+                        f"آپلود خودکار فعال است؛ پردازش: {payload['processed']}، خطا: {payload['failed']}"
+                        if active else "آپلود خودکار متوقف است.",
+                    )
                 self._log("success" if payload["failed"] == 0 else "warning", message)
             elif isinstance(payload, str):
                 self.status.set(payload)

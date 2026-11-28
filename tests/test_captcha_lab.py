@@ -267,6 +267,8 @@ class BatchCaptureTest(unittest.TestCase):
         app.download_task_id = "download"
         app.auto_upload_suspended = False
         app.auto_download_suspended = False
+        app.auto_upload_enabled = Mock(**{"get.return_value": True})
+        app.auto_download_enabled = Mock(**{"get.return_value": True})
         app.results.put(RuntimeResult("download", "auto_download_files", False, "network error"))
         app.results.put(RuntimeResult("upload", "auto_upload_folder", True, {
             "processed": 0, "failed": 2, "oversized": 0, "stopped": True,
@@ -1152,6 +1154,41 @@ class OrganizationalUiTest(unittest.TestCase):
                 ]
                 self.assertEqual(len(buttons), expected_count)
                 self.assertEqual({button.grid_info()["row"] for button in buttons}, {0})
+
+    def test_transfer_monitors_have_matching_start_stop_controls(self):
+        for transfer in ("upload", "download", "pargar"):
+            with self.subTest(transfer=transfer):
+                start = getattr(self.app, f"{transfer}_start_button")
+                stop = getattr(self.app, f"{transfer}_stop_button")
+                self.assertEqual(start.cget("text"), "شروع خودکار")
+                self.assertEqual(stop.cget("text"), "توقف خودکار")
+                self.assertTrue(getattr(start, "_tooltip_text", ""))
+                self.assertTrue(getattr(stop, "_tooltip_text", ""))
+
+    def test_upload_and_download_monitor_controls_update_local_status(self):
+        with patch.object(self.app, "_upload_folder") as upload:
+            self.app._start_auto_upload()
+            upload.assert_called_once_with(automatic=True)
+        self.assertIn("فعال", self.app.upload_monitor_status.get())
+        self.assertIn("disabled", self.app.upload_start_button.state())
+
+        self.app.upload_task_id = None
+        self.app._stop_auto_upload()
+        self.assertEqual(self.app.upload_monitor_status.get(), "آپلود خودکار متوقف است.")
+        self.assertFalse(self.app.auto_upload_enabled.get())
+        self.assertIn("disabled", self.app.upload_stop_button.state())
+
+        with patch.object(self.app, "_download_available") as download:
+            self.app._start_auto_download()
+            download.assert_called_once_with(automatic=True)
+        self.assertIn("فعال", self.app.download_monitor_status.get())
+        self.assertIn("disabled", self.app.download_start_button.state())
+
+        self.app.download_task_id = None
+        self.app._stop_auto_download()
+        self.assertEqual(self.app.download_monitor_status.get(), "دانلود خودکار متوقف است.")
+        self.assertFalse(self.app.auto_download_enabled.get())
+        self.assertIn("disabled", self.app.download_stop_button.state())
 
     def test_every_action_button_has_a_tooltip(self):
         def descendants(widget):
