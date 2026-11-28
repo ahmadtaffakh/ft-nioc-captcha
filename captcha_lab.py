@@ -189,7 +189,14 @@ class CaptchaLabApp:
         self.pargar_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pargar-api")
         self.pargar_monitor = PargarFolderMonitor(
             self.base_dir,
-            lambda level, message: self.results.put(RuntimeLog(level, message)),
+            lambda level, message: self.results.put(
+                RuntimeResult(
+                    "pargar-log",
+                    "pargar_log",
+                    True,
+                    {"level": level, "message": message},
+                )
+            ),
             on_sent=lambda path, mail_id: self.results.put(
                 RuntimeResult(
                     "pargar-notification",
@@ -361,6 +368,7 @@ class CaptchaLabApp:
         self.upload_tab = ttk.Frame(self.notebook, padding=16)
         self.download_tab = ttk.Frame(self.notebook, padding=16)
         self.pargar_tab = ttk.Frame(self.notebook, padding=16)
+        self.pargar_log_tab = ttk.Frame(self.notebook, padding=16)
         self.pargar_history_tab = ttk.Frame(self.notebook, padding=16)
         self.browser_tab = ttk.Frame(self.notebook, padding=16)
         self.data_tab = ttk.Frame(self.notebook, padding=16)
@@ -373,6 +381,7 @@ class CaptchaLabApp:
             self.notebook.add(self.data_tab, text="  داده و آموزش  ")
         self.notebook.add(self.output_tab, text="  خروجی و گزارش  ")
         self.notebook.add(self.pargar_tab, text="  پرگار  ")
+        self.notebook.add(self.pargar_log_tab, text="  لاگ پرگار  ")
         self.notebook.add(self.pargar_history_tab, text="  تاریخچه پرگار  ")
         self.notebook.enable_traversal()
 
@@ -383,6 +392,7 @@ class CaptchaLabApp:
         self._build_upload_tab()
         self._build_download_tab()
         self._build_pargar_tab()
+        self._build_pargar_log_tab()
         self._build_pargar_history_tab()
         self._build_output_tab()
 
@@ -1017,12 +1027,12 @@ class CaptchaLabApp:
         try:
             removed = delete_pargar_credentials(self.base_dir)
         except OSError as error:
-            self._log("error", f"حذف اطلاعات پرگار انجام نشد: {error}")
+            self._log_pargar("error", f"حذف اطلاعات پرگار انجام نشد: {error}")
             return
         self.pargar_username.set("")
         self.pargar_token.set("")
         self.pargar_credential_status.set("اطلاعات پرگار از حافظه محلی حذف شد.")
-        self._log("warning" if removed else "info", "اطلاعات ورود پرگار حذف شد." if removed else "اطلاعات ذخیره‌شده‌ای برای حذف وجود نداشت.")
+        self._log_pargar("warning" if removed else "info", "اطلاعات ورود پرگار حذف شد." if removed else "اطلاعات ذخیره‌شده‌ای برای حذف وجود نداشت.")
 
     def _pargar_token_help(self):
         messagebox.showinfo(
@@ -1036,11 +1046,11 @@ class CaptchaLabApp:
         try:
             save_pargar_credentials(self.base_dir, self.pargar_username.get(), self.pargar_token.get())
         except (OSError, RuntimeError, ValueError) as error:
-            self._log("error", f"ذخیره اطلاعات پرگار انجام نشد: {error}")
+            self._log_pargar("error", f"ذخیره اطلاعات پرگار انجام نشد: {error}")
             messagebox.showerror("خطا", str(error))
             return
         self.pargar_credential_status.set("نام کاربری و توکن پرگار با DPAPI ویندوز ذخیره شدند.")
-        self._log("success", "اطلاعات ورود پرگار به‌صورت محافظت‌شده ذخیره شد.")
+        self._log_pargar("success", "اطلاعات ورود پرگار به‌صورت محافظت‌شده ذخیره شد.")
 
     def _pargar_client(self):
         return PargarClient(
@@ -1053,7 +1063,7 @@ class CaptchaLabApp:
         self.callbacks[task_id] = success
         self.queued_browser_tasks.add(task_id)
         self._mark_task_started(task_id)
-        self._log("info", f"شروع عملیات پرگار: {operation}")
+        self._log_pargar("info", f"شروع عملیات پرگار: {operation}")
         future = self.pargar_executor.submit(function, *args)
         def completed(done):
             try:
@@ -1110,7 +1120,7 @@ class CaptchaLabApp:
             contact_id = str(item.get("Contactid") or item.get("ContactId") or "")
             if contact_id and contact_id in recipients_saved:
                 self.pargar_recipient_list.selection_set(index)
-        self._log("success", f"اتصال پرگار برقرار شد؛ {len(self.pargar_senders)} فرستنده و {len(self.pargar_recipients)} گیرنده دریافت شد.")
+        self._log_pargar("success", f"اتصال پرگار برقرار شد؛ {len(self.pargar_senders)} فرستنده و {len(self.pargar_recipients)} گیرنده دریافت شد.")
         self.status.set("فهرست مخاطبین پرگار دریافت شد.")
 
     def _browse_pargar_folder(self):
@@ -1149,7 +1159,7 @@ class CaptchaLabApp:
 
     def _show_pargar_test_sent(self, mail_id):
         message = f"پیام آزمایشی پرگار ارسال شد. شناسه پیام {mail_id}"
-        self._log("success", message)
+        self._log_pargar("success", message)
         self.status.set(message)
 
     def _show_pargar_sent_notification(self, payload):
@@ -1234,13 +1244,13 @@ class CaptchaLabApp:
         )
 
     def _after_pargar_preflight(self, summary):
-        self._log(
+        self._log_pargar(
             "success" if summary["ready"] else "warning",
             f"بررسی پوشه پرگار: {summary['zip_files']} فایل ZIP؛ "
             f"آماده ارسال: {summary['ready']}، ردشده: {summary['rejected']}",
         )
         for reason, count in summary["reasons"].items():
-            self._log("warning", f"ردشده ({count} فایل): {reason}")
+            self._log_pargar("warning", f"ردشده ({count} فایل): {reason}")
         try:
             settings = self._current_settings()
             sender, receivers = self._persist_pargar_contacts()
@@ -1356,6 +1366,68 @@ class CaptchaLabApp:
             )
         self.status.set(f"تاریخچه پرگار: {len(records)} رکورد")
 
+    def _build_pargar_log_tab(self):
+        toolbar = ttk.Frame(self.pargar_log_tab)
+        toolbar.pack(fill="x", pady=(0, 10))
+        ttk.Label(
+            toolbar,
+            text="لاگ مستقل و تشخیصی پرگار",
+            font=("Tahoma", 10, "bold"),
+        ).pack(side="right")
+        self._button(
+            toolbar,
+            "کپی لاگ پرگار",
+            self._copy_pargar_log,
+            "همه پیام‌های تشخیصی پرگار را در Clipboard کپی می‌کند.",
+        ).pack(side="left")
+        self._button(
+            toolbar,
+            "پاک کردن نمایش",
+            self._clear_pargar_log,
+            "فقط متن قابل‌مشاهده لاگ پرگار را پاک می‌کند و State را تغییر نمی‌دهد.",
+            "Danger.TButton",
+        ).pack(side="left", padx=8)
+        self.pargar_output = self._create_log_widget(
+            self.pargar_log_tab,
+            "این خروجی فقط رویدادهای پرگار را نشان می‌دهد و اطلاعات ورود در آن ثبت نمی‌شود.",
+        )
+        folder = self.pargar_watch_dir.get().strip() or "تنظیم نشده"
+        existing = "بله" if self.pargar_process_existing.get() else "خیر"
+        self._log_pargar("info", "لاگ پرگار آماده است؛ Token و نام کاربری ثبت نمی‌شوند.")
+        self._log_pargar(
+            "info",
+            f"پوشه پایش: {folder} | فاصله پایش: {self.pargar_poll_seconds.get()} ثانیه | "
+            f"پردازش فایل‌های موجود: {existing}",
+        )
+        self._log_pargar(
+            "info",
+            "قواعد فعال: فقط ZIP پایدار با CMF هم‌نام و delivery_intent=pargar_auto بررسی می‌شود.",
+        )
+
+    def _create_log_widget(self, parent, tooltip):
+        output = scrolledtext.ScrolledText(
+            parent,
+            wrap="word",
+            state="disabled",
+            font=("Tahoma", 10),
+            background=COLORS["log_background"],
+            foreground=COLORS["log_text"],
+            insertbackground="#FFFFFF",
+            selectbackground="#365C8D",
+            selectforeground="#FFFFFF",
+            relief="flat",
+            borderwidth=0,
+            padx=14,
+            pady=12,
+        )
+        output.pack(fill="both", expand=True)
+        output.tag_configure("info", foreground="#7CC4FF")
+        output.tag_configure("success", foreground="#6CE9A6")
+        output.tag_configure("warning", foreground="#FEC84B")
+        output.tag_configure("error", foreground="#FDA29B")
+        add_tooltip(output, tooltip)
+        return output
+
     def _build_output_tab(self):
         toolbar = ttk.Frame(self.output_tab)
         toolbar.pack(fill="x", pady=(0, 10))
@@ -1390,27 +1462,10 @@ class CaptchaLabApp:
             "فقط متن قابل‌مشاهده را پاک می‌کند و اثری بر فایل‌ها یا تنظیمات ندارد.",
             "Danger.TButton",
         ).pack(side="left", padx=8)
-        self.output = scrolledtext.ScrolledText(
+        self.output = self._create_log_widget(
             self.output_tab,
-            wrap="word",
-            state="disabled",
-            font=("Tahoma", 10),
-            background=COLORS["log_background"],
-            foreground=COLORS["log_text"],
-            insertbackground="#FFFFFF",
-            selectbackground="#365C8D",
-            selectforeground="#FFFFFF",
-            relief="flat",
-            borderwidth=0,
-            padx=14,
-            pady=12,
+            "متن خروجی قابل انتخاب و کپی است؛ رمز عبور هرگز در این بخش ثبت نمی‌شود.",
         )
-        self.output.pack(fill="both", expand=True)
-        self.output.tag_configure("info", foreground="#7CC4FF")
-        self.output.tag_configure("success", foreground="#6CE9A6")
-        self.output.tag_configure("warning", foreground="#FEC84B")
-        self.output.tag_configure("error", foreground="#FDA29B")
-        add_tooltip(self.output, "متن خروجی قابل انتخاب و کپی است؛ رمز عبور هرگز در این بخش ثبت نمی‌شود.")
         self._log("info", "برنامه آماده است؛ مرورگر در تمام عملیات باز می‌ماند.")
 
     def _load_upload_history(self):
@@ -2131,22 +2186,42 @@ class CaptchaLabApp:
         )
 
     def _log(self, level, message):
+        self._write_log(self.output, level, message)
+
+    def _log_pargar(self, level, message):
+        self._write_log(self.pargar_output, level, message)
+
+    @staticmethod
+    def _write_log(output, level, message):
         timestamp = time.strftime("%H:%M:%S")
-        self.output.configure(state="normal")
-        self.output.insert("end", f"[{timestamp}] {message}\n", level)
-        self.output.configure(state="disabled")
-        self.output.see("end")
+        output.configure(state="normal")
+        output.insert("end", f"[{timestamp}] {message}\n", level)
+        output.configure(state="disabled")
+        output.see("end")
 
     def _copy_log(self):
-        text = self.output.get("1.0", "end-1c")
+        self._copy_widget_log(self.output, "کل خروجی کپی شد.")
+
+    def _copy_pargar_log(self):
+        self._copy_widget_log(self.pargar_output, "لاگ پرگار کپی شد.")
+
+    def _copy_widget_log(self, output, message):
+        text = output.get("1.0", "end-1c")
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
-        self.status.set("کل خروجی کپی شد.")
+        self.status.set(message)
 
     def _clear_log(self):
-        self.output.configure(state="normal")
-        self.output.delete("1.0", "end")
-        self.output.configure(state="disabled")
+        self._clear_widget_log(self.output)
+
+    def _clear_pargar_log(self):
+        self._clear_widget_log(self.pargar_output)
+
+    @staticmethod
+    def _clear_widget_log(output):
+        output.configure(state="normal")
+        output.delete("1.0", "end")
+        output.configure(state="disabled")
 
     def _current_settings(self):
         try:
@@ -2541,6 +2616,12 @@ class CaptchaLabApp:
                 self.queued_browser_tasks.discard(result.task_id)
                 self._sync_activity_status()
                 continue
+            if result.operation == "pargar_log":
+                self._log_pargar(
+                    result.payload.get("level", "info"),
+                    result.payload.get("message", ""),
+                )
+                continue
             task_id = result.task_id
             operation = result.operation
             succeeded = result.succeeded
@@ -2560,7 +2641,8 @@ class CaptchaLabApp:
                 return
             if not succeeded:
                 self.status.set("عملیات ناموفق بود.")
-                self._log("error", f"{operation}: {payload}")
+                logger = self._log_pargar if operation.startswith("pargar_") else self._log
+                logger("error", f"{operation}: {payload}")
                 if operation == "auto_download_files":
                     self.status.set("چرخهٔ دانلود ناموفق بود. پایش در نوبت بعد ادامه دارد.")
                     active = not self.auto_download_suspended and (

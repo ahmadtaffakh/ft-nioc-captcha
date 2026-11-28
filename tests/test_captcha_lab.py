@@ -1113,6 +1113,7 @@ class OrganizationalUiTest(unittest.TestCase):
                 "داده و آموزش",
                 "خروجی و گزارش",
                 "پرگار",
+                "لاگ پرگار",
                 "تاریخچه پرگار",
             ],
         )
@@ -1239,6 +1240,24 @@ class OrganizationalUiTest(unittest.TestCase):
     def test_log_uses_professional_dark_palette(self):
         self.assertEqual(self.app.output.cget("background"), "#111827")
         self.assertEqual(self.app.output.tag_cget("success", "foreground"), "#6CE9A6")
+        self.assertEqual(self.app.pargar_output.cget("background"), "#111827")
+
+    def test_pargar_log_is_detailed_from_start_and_separate_from_general_output(self):
+        initial = self.app.pargar_output.get("1.0", "end-1c")
+        self.assertIn("لاگ پرگار آماده است", initial)
+        self.assertIn("فاصله پایش", initial)
+        self.assertIn("delivery_intent=pargar_auto", initial)
+
+        self.app.results.put(RuntimeResult(
+            "pargar-log", "pargar_log", True,
+            {"level": "warning", "message": "پیام تشخیصی پرگار"},
+        ))
+        self.app._poll_results()
+
+        pargar_text = self.app.pargar_output.get("1.0", "end-1c")
+        general_text = self.app.output.get("1.0", "end-1c")
+        self.assertIn("پیام تشخیصی پرگار", pargar_text)
+        self.assertNotIn("پیام تشخیصی پرگار", general_text)
 
     def test_pargar_history_tab_is_read_only_and_separate(self):
         self.app._display_pargar_history([
@@ -1297,7 +1316,7 @@ class OfficeUiTest(unittest.TestCase):
                     names,
                     [
                         "اطلاعات ورود", "آپلود فایل", "دانلود فایل",
-                        "خروجی و گزارش", "پرگار", "تاریخچه پرگار",
+                        "خروجی و گزارش", "پرگار", "لاگ پرگار", "تاریخچه پرگار",
                     ],
                 )
                 self.assertIn("FT Office", root.title())
