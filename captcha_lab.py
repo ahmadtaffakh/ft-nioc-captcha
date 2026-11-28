@@ -14,7 +14,7 @@ from dataclasses import fields
 from pathlib import Path
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
+from tkinter import filedialog, messagebox, scrolledtext, ttk
 
 from app_icon import apply_app_icon
 from app_icon import icon_directory
@@ -266,6 +266,7 @@ class CaptchaLabApp:
         self.pargar_base_url = tk.StringVar(value=settings.pargar_base_url)
         self.pargar_watch_dir = tk.StringVar(value=settings.pargar_watch_dir)
         self.pargar_message_template = tk.StringVar(value=settings.pargar_message_template or DEFAULT_MESSAGE)
+        self.pargar_test_subject = tk.StringVar(value="ارسال آزمایشی پرگار")
         self.pargar_poll_seconds = tk.IntVar(value=settings.pargar_poll_seconds)
         self.pargar_sender_json = tk.StringVar(value=settings.pargar_sender_json)
         self.pargar_recipients_json = tk.StringVar(value=settings.pargar_recipients_json)
@@ -923,7 +924,32 @@ class CaptchaLabApp:
         login.columnconfigure(3, weight=1)
 
     def _build_pargar_tab(self):
-        api = ttk.LabelFrame(self.pargar_tab, text="اتصال پرگار", style="Card.TLabelframe", padding=12)
+        self.pargar_canvas = tk.Canvas(
+            self.pargar_tab,
+            background=COLORS["background"],
+            highlightthickness=0,
+            borderwidth=0,
+        )
+        pargar_scrollbar = ttk.Scrollbar(
+            self.pargar_tab, orient="vertical", command=self.pargar_canvas.yview
+        )
+        self.pargar_canvas.configure(yscrollcommand=pargar_scrollbar.set)
+        pargar_scrollbar.pack(side="left", fill="y")
+        self.pargar_canvas.pack(side="right", fill="both", expand=True)
+        content = ttk.Frame(self.pargar_canvas, padding=(8, 0, 8, 8))
+        content_window = self.pargar_canvas.create_window((0, 0), window=content, anchor="nw")
+        content.bind(
+            "<Configure>",
+            lambda _event: self.pargar_canvas.configure(
+                scrollregion=self.pargar_canvas.bbox("all")
+            ),
+        )
+        self.pargar_canvas.bind(
+            "<Configure>",
+            lambda event: self.pargar_canvas.itemconfigure(content_window, width=event.width),
+        )
+
+        api = ttk.LabelFrame(content, text="اتصال پرگار", style="Card.TLabelframe", padding=12)
         api.pack(fill="x", pady=(0, 8))
         ttk.Label(api, text="نشانی پایه پرگار:").grid(row=0, column=3, sticky="e", padx=5, pady=4)
         url_entry = ttk.Entry(api, textvariable=self.pargar_base_url, justify="left")
@@ -958,7 +984,7 @@ class CaptchaLabApp:
         for column in range(4):
             api.columnconfigure(column, weight=1)
 
-        paths = ttk.LabelFrame(self.pargar_tab, text="پایش پوشه", style="Card.TLabelframe", padding=12)
+        paths = ttk.LabelFrame(content, text="پایش پوشه", style="Card.TLabelframe", padding=12)
         paths.pack(fill="x", pady=8)
         ttk.Label(paths, text="پوشه ورودی:").grid(row=0, column=2, sticky="e", padx=5)
         ttk.Entry(paths, textvariable=self.pargar_watch_dir, justify="left").grid(
@@ -975,7 +1001,7 @@ class CaptchaLabApp:
         )
         paths.columnconfigure(1, weight=1)
 
-        contacts = ttk.LabelFrame(self.pargar_tab, text="فرستنده و گیرندگان", style="Card.TLabelframe", padding=10)
+        contacts = ttk.LabelFrame(content, text="فرستنده و گیرندگان", style="Card.TLabelframe", padding=10)
         contacts.pack(fill="both", expand=True, pady=8)
         ttk.Label(contacts, text="فرستنده").grid(row=0, column=1, sticky="e", padx=4)
         ttk.Label(contacts, text="گیرندگان (چندانتخابی)").grid(row=0, column=0, sticky="e", padx=4)
@@ -996,14 +1022,32 @@ class CaptchaLabApp:
         self._button(search, "جست‌وجوی گیرنده", self._test_pargar_connection,
                      "نام گیرنده را در پرگار جست‌وجو کنید. کادر خالی، مخاطبان منتخب را نشان می‌دهد.").pack(side="right")
 
-        message = ttk.LabelFrame(self.pargar_tab, text="پیام ارسالی", style="Card.TLabelframe", padding=10)
+        message = ttk.LabelFrame(content, text="ارسال آزمایشی", style="Card.TLabelframe", padding=10)
         message.pack(fill="x", pady=8)
-        ttk.Label(message, text="موضوع از نام فایل ساخته می‌شود؛ متن:").pack(anchor="e")
-        ttk.Entry(message, textvariable=self.pargar_message_template, justify="right").pack(fill="x", pady=4)
-        ttk.Label(message, text="از {filename} برای درج نام کامل فایل استفاده کنید.", style="StatusMuted.TLabel").pack(anchor="e")
+        ttk.Label(message, text="موضوع:").grid(row=0, column=2, sticky="e", padx=4, pady=4)
+        subject_entry = ttk.Entry(message, textvariable=self.pargar_test_subject, justify="right")
+        subject_entry.grid(row=0, column=0, columnspan=2, sticky="ew", padx=4, pady=4)
+        add_tooltip(subject_entry, "موضوعی که فقط برای ارسال آزمایشی واقعی استفاده می‌شود.")
+        ttk.Label(message, text="متن:").grid(row=1, column=2, sticky="ne", padx=4, pady=4)
+        self.pargar_test_body = scrolledtext.ScrolledText(
+            message, height=3, wrap="word", font=("Tahoma", 9), padx=6, pady=4
+        )
+        self.pargar_test_body.grid(row=1, column=0, columnspan=2, sticky="ew", padx=4, pady=4)
+        self.pargar_test_body.insert(
+            "1.0", "این پیام برای بررسی ارسال آزمایشی پرگار ارسال شده است."
+        )
+        add_tooltip(self.pargar_test_body, "متن پیام آزمایشی؛ محتوای CMF و ارسال خودکار را تغییر نمی‌دهد.")
+        self._button(
+            message,
+            "ارسال آزمایشی ZIP",
+            self._send_pargar_test_zip,
+            "ZIP معتبر دارای CMF را پس از تأیید نهایی برای مخاطبان منتخب ارسال می‌کند.",
+            "Primary.TButton",
+        ).grid(row=2, column=0, sticky="ew", padx=4, pady=(6, 2))
+        message.columnconfigure((0, 1), weight=1)
 
         actions, self.pargar_start_button, self.pargar_stop_button = self._build_monitor_controls(
-            self.pargar_tab,
+            content,
             self.pargar_monitor_status,
             self._start_pargar_monitor,
             self._stop_pargar_monitor,
@@ -1011,11 +1055,6 @@ class CaptchaLabApp:
             "پایش پوشه پرگار را پس از پایان عملیات جاری متوقف می‌کند.",
         )
         actions.pack(fill="x", pady=(4, 0))
-        test_actions = ttk.Frame(self.pargar_tab)
-        test_actions.pack(fill="x", pady=4)
-        self._button(test_actions, "ارسال آزمایشی ZIP", self._send_pargar_test_zip,
-                     "فایل ZIP و متن دلخواه را با فرستنده و گیرندگان انتخاب‌شده واقعاً ارسال می‌کند."
-                     ).pack(side="right", padx=4)
 
     def _pargar_selection_changed(self, _event=None):
         if not self.pargar_sender_labels and not self.pargar_recipient_labels:
@@ -1141,19 +1180,28 @@ class CaptchaLabApp:
         except (ValueError, PargarError) as error:
             messagebox.showerror(title, str(error))
             return
+        subject = self.pargar_test_subject.get().strip()
+        body = self.pargar_test_body.get("1.0", "end-1c").strip()
+        if not subject or not body:
+            messagebox.showerror(title, "موضوع و متن ارسال آزمایشی نباید خالی باشند.")
+            return
         selected = filedialog.askopenfilename(title=title, filetypes=[("ZIP", "*.zip")])
         if not selected:
-            return
-        body = simpledialog.askstring(title, "متن پیام را وارد کنید.")
-        if not body or not body.strip():
             return
         path = Path(selected)
         recipients = ", ".join(str(item.get("text") or item.get("Name") or item.get("id"))
                                for item in receivers)
-        if not messagebox.askyesno(title, f"فایل {path.name} واقعاً برای این گیرندگان ارسال شود؟\n{recipients}"):
+        if not messagebox.askyesno(
+            title,
+            f"موضوع: {subject}\nفایل {path.name} واقعاً برای این گیرندگان ارسال شود؟\n{recipients}",
+        ):
             return
+        self._log_pargar(
+            "info", f"ارسال آزمایشی تأیید شد؛ فایل: {path.name}، تعداد گیرندگان: {len(receivers)}"
+        )
         self._submit_pargar(
-            "pargar_test_send", self.pargar_monitor.send_test_zip, path, client, sender, receivers, body,
+            "pargar_test_send", self.pargar_monitor.send_test_zip,
+            path, client, sender, receivers, body, subject, body,
             success=self._show_pargar_test_sent,
         )
 

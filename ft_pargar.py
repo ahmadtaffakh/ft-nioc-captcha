@@ -410,10 +410,18 @@ class PargarFolderMonitor:
         except Exception as error:
             self.emit("warning", f"اعلان ارسال پرگار نمایش داده نشد: {error}")
 
-    def send_test_zip(self, path, client, sender, receivers, message):
+    def send_test_zip(self, path, client, sender, receivers, message, subject=None, body=None):
         if path.suffix.lower() != ".zip" or not zipfile.is_zipfile(path):
             raise PargarError("یک فایل ZIP معتبر انتخاب کنید.")
         delivery = _prepare_pargar_candidate(path)
+        if subject is not None:
+            subject = str(subject).strip()
+            if not subject:
+                raise PargarError("موضوع ارسال آزمایشی خالی است.")
+        if body is not None:
+            body = str(body).strip()
+            if not body:
+                raise PargarError("متن ارسال آزمایشی خالی است.")
         digest = delivery["sha256"]
         self.data_dir.mkdir(parents=True, exist_ok=True)
         db = _state_db(self.data_dir / "pargar-state.sqlite3")
@@ -431,7 +439,8 @@ class PargarFolderMonitor:
             try:
                 result = client.send_file(
                     path, sender, receivers, message, expected_sha256=digest,
-                    subject=delivery["subject"], body=delivery["body"],
+                    subject=delivery["subject"] if subject is None else subject,
+                    body=delivery["body"] if body is None else body,
                 )
             except Exception as error:
                 status = "ambiguous" if isinstance(error, AmbiguousSendError) else "failed"

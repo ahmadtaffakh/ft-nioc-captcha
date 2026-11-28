@@ -69,6 +69,35 @@ class CaptchaCaptureTest(unittest.TestCase):
 
 
 class BatchCaptureTest(unittest.TestCase):
+    def test_pargar_test_send_uses_visible_subject_and_body_fields(self):
+        app = CaptchaLabApp.__new__(CaptchaLabApp)
+        app.pargar_monitor = Mock()
+        app.pargar_monitor.running = False
+        app._pargar_test_send_pending = Mock(return_value=False)
+        sender = {"Contactid": "sender"}
+        receivers = [{"Contactid": "receiver", "text": "گیرنده"}]
+        app._selected_pargar_contacts = Mock(return_value=(sender, receivers))
+        client = object()
+        app._pargar_client = Mock(return_value=client)
+        app.pargar_test_subject = Mock(**{"get.return_value": "موضوع تست"})
+        app.pargar_test_body = Mock(**{"get.return_value": "متن تست"})
+        app._log_pargar = Mock()
+        app._submit_pargar = Mock()
+
+        with (
+            patch("captcha_lab.filedialog.askopenfilename", return_value="notice.zip"),
+            patch("captcha_lab.messagebox.askyesno", return_value=True),
+        ):
+            app._send_pargar_test_zip()
+
+        app.pargar_test_body.get.assert_called_once_with("1.0", "end-1c")
+        app._submit_pargar.assert_called_once_with(
+            "pargar_test_send", app.pargar_monitor.send_test_zip,
+            Path("notice.zip"), client, sender, receivers,
+            "متن تست", "موضوع تست", "متن تست",
+            success=app._show_pargar_test_sent,
+        )
+
     def test_successful_start_opens_main_upload_tab(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
         app._after_login = Mock()
@@ -1197,6 +1226,12 @@ class OrganizationalUiTest(unittest.TestCase):
                 self.assertEqual(stop.cget("text"), "توقف خودکار")
                 self.assertTrue(getattr(start, "_tooltip_text", ""))
                 self.assertTrue(getattr(stop, "_tooltip_text", ""))
+
+    def test_pargar_tab_scrolls_to_keep_test_send_fields_accessible(self):
+        self.root.update_idletasks()
+        self.assertIsNotNone(self.app.pargar_canvas.bbox("all"))
+        self.assertTrue(self.app.pargar_test_subject.get())
+        self.assertTrue(self.app.pargar_test_body.get("1.0", "end-1c").strip())
 
     def test_upload_and_download_monitor_controls_update_local_status(self):
         with patch.object(self.app, "_upload_folder") as upload:

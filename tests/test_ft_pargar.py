@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from ft_pargar import (
     AmbiguousSendError,
@@ -370,6 +370,53 @@ class PargarCmfTest(unittest.TestCase):
         self.assertIn("ابلاغیه شماره 1405222366652", captured["options"]["subject"])
         self.assertIn('"notice_id": "NOTICE-1"', captured["options"]["body"])
         self.assertEqual(notifications, [(package, "MAIL-TEST")])
+
+    def test_manual_test_send_can_override_subject_and_body_after_cmf_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "incoming"
+            folder.mkdir()
+            package = self._write_pair(folder)
+            captured = {}
+
+            class Client:
+                def send_file(self, path, sender, receivers, template, **options):
+                    captured.update(path=path, template=template, options=options)
+                    return {"Succeeded": True, "MailId": "MAIL-CUSTOM"}
+
+            monitor = PargarFolderMonitor(Path(directory) / "state", lambda *_args: None)
+            mail_id = monitor.send_test_zip(
+                package,
+                Client(),
+                {"Contactid": "sender"},
+                [{"Contactid": "receiver"}],
+                "متن تست",
+                "  موضوع سفارشی  ",
+                "  متن سفارشی  ",
+            )
+
+        self.assertEqual(mail_id, "MAIL-CUSTOM")
+        self.assertEqual(captured["path"], package)
+        self.assertEqual(captured["template"], "متن تست")
+        self.assertEqual(captured["options"]["subject"], "موضوع سفارشی")
+        self.assertEqual(captured["options"]["body"], "متن سفارشی")
+
+    def test_manual_test_send_rejects_empty_explicit_subject_or_body(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "incoming"
+            folder.mkdir()
+            package = self._write_pair(folder)
+            monitor = PargarFolderMonitor(Path(directory) / "state", lambda *_args: None)
+            client = Mock()
+            sender = {"Contactid": "sender"}
+            receivers = [{"Contactid": "receiver"}]
+
+            for subject, body, expected in ((" ", "متن", "موضوع"), ("موضوع", " ", "متن")):
+                with self.subTest(expected=expected), self.assertRaisesRegex(PargarError, expected):
+                    monitor.send_test_zip(
+                        package, client, sender, receivers, "template", subject, body
+                    )
+
+        client.send_file.assert_not_called()
 
     def test_lists_only_pargar_history_newest_first(self):
         with tempfile.TemporaryDirectory() as directory:
