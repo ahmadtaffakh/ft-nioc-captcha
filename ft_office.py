@@ -16,6 +16,9 @@ def office_self_test() -> int:
     """Verify the lightweight model, Playwright driver and Tk runtime."""
     from PIL import Image
     from playwright.sync_api import sync_playwright
+    from pystray import Icon
+
+    Icon("ft-tray-self-test", Image.new("RGB", (16, 16)))
 
     image = Image.new("RGB", (160, 50), (120, 190, 140))
     buffer = io.BytesIO()

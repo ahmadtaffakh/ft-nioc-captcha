@@ -11,13 +11,14 @@ if not model_path.is_file():
 datas = copy_metadata("playwright")
 datas.append((str(model_path), "captcha-model"))
 datas.append(("assets/ft-legal-transfer.png", "assets"))
+datas.append(("assets/ft-legal-transfer.ico", "assets"))
 
 a = Analysis(
     ["ft_office.py"],
     pathex=[],
     binaries=[],
     datas=datas,
-    hiddenimports=[],
+    hiddenimports=["pystray._win32"],
     hookspath=[str(Path("tools") / "pyinstaller_hooks")],
     hooksconfig={},
     runtime_hooks=[],

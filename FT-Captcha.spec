@@ -4,7 +4,10 @@ from PyInstaller.utils.hooks import (
 )
 
 
-datas = [("assets/ft-legal-transfer.png", "assets")]
+datas = [
+    ("assets/ft-legal-transfer.png", "assets"),
+    ("assets/ft-legal-transfer.ico", "assets"),
+]
 for package in ("playwright", "keras"):
     datas += collect_data_files(package)
     datas += copy_metadata(package)
@@ -14,7 +17,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=datas,
-    hiddenimports=[],
+    hiddenimports=["pystray._win32"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

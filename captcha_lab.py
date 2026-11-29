@@ -2907,14 +2907,17 @@ class CaptchaLabApp:
             self.tray_icon.run_detached()
         except (ImportError, OSError, RuntimeError, ValueError) as error:
             self.tray_icon = None
-            messagebox.showerror("خطا", f"ایجاد آیکن System Tray ناموفق بود: {error}")
+            self._log("warning", f"ایجاد آیکن کنار ساعت ناموفق بود: {error}")
             return False
         return True
 
     def _minimize_to_tray(self):
-        if self.closing or not self._ensure_tray_icon():
+        if self.closing:
             return
-        self.root.withdraw()
+        if self._ensure_tray_icon():
+            self.root.withdraw()
+        else:
+            self.root.iconify()
 
     def _show_from_tray(self):
         if self.closing:
@@ -2958,8 +2961,11 @@ def portable_self_test() -> int:
 
     from PIL import Image
     from playwright.sync_api import sync_playwright
+    from pystray import Icon
 
     from captcha_training import build_model
+
+    Icon("ft-tray-self-test", Image.new("RGB", (16, 16)))
 
     model = build_model(5)
     if model.output_shape != (None, 5, 10):
