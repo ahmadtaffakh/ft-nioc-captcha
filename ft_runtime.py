@@ -173,6 +173,7 @@ class BrowserSession:
             tuple[Path, str], dict[Path, tuple[tuple[int, int], float]]
         ] = {}
         self._reported_downloads: set[str] = set()
+        self._reported_download_skips: set[str] = set()
 
     def submit(self, operation: str, function: Callable, *args) -> str:
         task_id = f"{operation}-{next(self._task_numbers)}"
@@ -875,7 +876,9 @@ class BrowserSession:
                         raise ValueError("فایل در فهرست تأییدشده مدیریت فایل پیدا نشد.")
                     if downloaded_remote_id_exists(connection, remote_id):
                         skipped += 1
-                        self._emit("info", f"قبلاً دانلود شده و نادیده گرفته شد: {parsed[1]}")
+                        if remote_id not in self._reported_download_skips:
+                            self._reported_download_skips.add(remote_id)
+                            self._emit("info", f"قبلاً دانلود شده و نادیده گرفته شد: {parsed[1]}")
                         continue
                     endpoint = "File/DownloadFile"
                     if environment == "thinclient" and download_targets and download_targets[target]:
@@ -893,9 +896,9 @@ class BrowserSession:
                     file_hash = hashlib.sha256(content).hexdigest()
                     if downloaded_fingerprint_exists(connection, file_hash):
                         skipped += 1
-                        self._emit(
-                            "info", f"محتوای تکراری دانلود نشد: {parsed[1]}"
-                        )
+                        if remote_id not in self._reported_download_skips:
+                            self._reported_download_skips.add(remote_id)
+                            self._emit("info", f"محتوای تکراری دانلود نشد: {parsed[1]}")
                         continue
                     destination = self._unused_destination(destination_dir, parsed[1])
                     temporary = None

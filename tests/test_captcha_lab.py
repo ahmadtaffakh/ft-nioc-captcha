@@ -309,13 +309,16 @@ class BatchCaptureTest(unittest.TestCase):
         app._download_available(automatic=True)
         app.browser.download_available_files.assert_not_called()
 
-    def test_automatic_transfer_errors_clear_tasks_without_suspending_polling(self):
+    def test_automatic_download_error_suspends_download_polling_only(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
         app.root = Mock()
         app.status = Mock()
         app._log = Mock()
         app.callbacks = {}
         app.results = queue.Queue()
+        app.closing = False
+        app._download_interval_ms = Mock(return_value=10_000)
+        app._download_available = Mock()
         app.upload_task_id = "upload"
         app.download_task_id = "download"
         app.auto_upload_suspended = False
@@ -328,11 +331,15 @@ class BatchCaptureTest(unittest.TestCase):
         }))
 
         app._poll_results()
+        app._auto_download_tick()
 
         self.assertIsNone(app.upload_task_id)
         self.assertIsNone(app.download_task_id)
         self.assertFalse(app.auto_upload_suspended)
-        self.assertFalse(app.auto_download_suspended)
+        self.assertTrue(app.auto_download_suspended)
+        app._download_available.assert_not_called()
+        errors = [entry.args[1] for entry in app._log.call_args_list if entry.args[0] == "error"]
+        self.assertEqual(errors, ["auto_download_files: network error"])
 
     def test_thinclient_test_mode_starts_and_repeats_downloads(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
@@ -1127,6 +1134,27 @@ class BatchCaptureTest(unittest.TestCase):
                         allow_same_origin=True,
                     )
                     downloaded_content = (destination / "report.pdf").read_bytes()
+                    for _ in range(2):
+                        skipped = session.download_files(
+                            records, destination, "thinclient", allow_same_origin=True
+                        )
+                        self.assertEqual(skipped, {"downloaded": 0, "skipped": 1, "failed": 0})
+                    listing_items = listing.json.return_value["data"]["items"]
+                    listing_items[0]["id"] = "remote-2"
+                    session.context.request.get.side_effect = [groups, download, download]
+                    duplicates = session.list_downloadable_files(
+                        "thinclient", allow_same_origin=True
+                    )
+                    for _ in range(2):
+                        skipped = session.download_files(
+                            duplicates, destination, "thinclient", allow_same_origin=True
+                        )
+                        self.assertEqual(skipped, {"downloaded": 0, "skipped": 1, "failed": 0})
+                    messages = []
+                    while not session.results.empty():
+                        messages.append(session.results.get_nowait().message)
+                    self.assertEqual(messages.count("قبلاً دانلود شده و نادیده گرفته شد: report.pdf"), 1)
+                    self.assertEqual(messages.count("محتوای تکراری دانلود نشد: report.pdf"), 1)
             finally:
                 session.executor.shutdown(wait=False, cancel_futures=True)
 

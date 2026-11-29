@@ -2764,15 +2764,10 @@ class CaptchaLabApp:
                 logger = self._log_pargar if operation.startswith("pargar_") else self._log
                 logger("error", f"{operation}: {payload}")
                 if operation == "auto_download_files":
-                    self.status.set("چرخهٔ دانلود ناموفق بود. پایش در نوبت بعد ادامه دارد.")
-                    active = not self.auto_download_suspended and (
-                        self.auto_download_enabled.get() or self._same_origin_download_enabled()
-                    )
-                    self._update_transfer_monitor_ui(
-                        "download", active,
-                        "دانلود خودکار فعال است؛ چرخه قبلی ناموفق بود."
-                        if active else "دانلود خودکار متوقف است.",
-                    )
+                    self.auto_download_suspended = True
+                    message = "پایش دانلود خودکار به‌دلیل خطا متوقف شد."
+                    self.status.set(message)
+                    self._update_transfer_monitor_ui("download", False, message)
                 elif operation == "login":
                     self.status.set("ورود FT ناموفق بود؛ پایش پرگار مستقل ادامه دارد.")
                 elif operation == "auto_upload_folder":
