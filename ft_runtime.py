@@ -101,6 +101,21 @@ class RuntimeLog:
     message: str
 
 
+@dataclass(frozen=True)
+class RuntimeActivity:
+    """One structured per-file transfer event for the UI dashboard."""
+
+    service: str
+    name: str
+    result: str
+    detail: str
+
+    @property
+    def message(self) -> str:
+        """Keep queue consumers that only inspect log text backward-compatible."""
+        return f"{self.name}: {self.result} — {self.detail}"
+
+
 def _captcha_locator(page, preferred_selector: str):
     """Find a visible CAPTCHA image, preferring the configured selector."""
     if preferred_selector:
@@ -156,7 +171,8 @@ class BrowserSession:
     """Serialize all synchronous Playwright access on one browser thread."""
 
     def __init__(
-        self, profile_dir: Path, results: queue.Queue[RuntimeResult | RuntimeLog | RuntimeStarted],
+        self, profile_dir: Path,
+        results: queue.Queue[RuntimeResult | RuntimeLog | RuntimeStarted | RuntimeActivity],
         *, use_fava: bool = False,
     ):
         self.use_fava = use_fava
@@ -196,6 +212,9 @@ class BrowserSession:
 
     def _emit(self, level: str, message: str) -> None:
         self.results.put(RuntimeLog(level, message))
+
+    def _emit_activity(self, service: str, name: str, result: str, detail: str) -> None:
+        self.results.put(RuntimeActivity(service, name, result, detail))
 
     def _ensure_file_manager(self, login_timeout_minutes: float = 15.0, *, automatic_login=True) -> None:
         if self.page is None or self.context_closed or self.page.is_closed():
@@ -441,6 +460,7 @@ class BrowserSession:
         )
         for path in oversized:
             self._emit("warning", f"به‌دلیل عبور از سقف حجم رد شد: {path.name}")
+            self._emit_activity("upload", path.name, "رد شد", "بیش از سقف حجم مجاز")
         if not selected:
             return {"processed": 0, "failed": 0, "oversized": len(oversized)}
 
@@ -523,6 +543,19 @@ class BrowserSession:
                         reported_downloads=self._reported_downloads,
                         list_intranet_items=intranet_upload_items,
                     )
+                    activity_result, activity_detail = {
+                        "queued": ("موفق", "ارسال تأیید و فایل بایگانی شد"),
+                        "downloaded": ("نادیده گرفته شد", "فایل قبلاً از محیط مقابل دانلود شده است"),
+                        "upload_pending": ("نیازمند بررسی", "نتیجه آپلود قبلی قطعی نیست"),
+                        "queue_pending": ("نیازمند بررسی", "ثبت صف نهایی قطعی نیست"),
+                        "rejected": ("رد شد", "اسکن فایل را رد کرد"),
+                        "unknown": ("نامشخص", "نتیجه اسکن قطعی نیست"),
+                        "unsupported": ("رد شد", "پسوند فایل در FT مجاز نیست"),
+                        "timeout": ("منتظر", "مهلت انتظار اسکن پایان یافت"),
+                    }.get(outcome, (str(outcome), "نتیجه پردازش فایل"))
+                    self._emit_activity(
+                        "upload", path.name, activity_result, activity_detail
+                    )
                     if outcome == "downloaded":
                         already_downloaded += 1
                     if outcome in {"downloaded", "upload_pending", "queue_pending", "rejected", "unknown", "unsupported"}:
@@ -537,6 +570,7 @@ class BrowserSession:
                     failed += 1
                     consecutive_failures += 1
                     self._emit("error", f"خطا برای {path.name}: {error}")
+                    self._emit_activity("upload", path.name, "خطا", str(error))
                     if consecutive_failures == 2:
                         stopped = True
                         self._emit(
@@ -820,9 +854,11 @@ class BrowserSession:
             except Exception as error:
                 failed += 1
                 self._emit("error", f"بازیابی دانلود {destination.name} ناموفق بود: {error}")
+                self._emit_activity("download", destination.name, "خطا", f"بازیابی ناموفق: {error}")
             else:
                 recovered += 1
                 self._emit("success", f"دانلود بازیابی شد: {destination.name}")
+                self._emit_activity("download", destination.name, "موفق", "دانلود نیمه‌تمام بازیابی شد")
         return recovered, failed
 
     def download_files(
@@ -862,6 +898,9 @@ class BrowserSession:
             for record in records:
                 if self.transfers_paused.is_set() or (cancelled is not None and cancelled.is_set()):
                     break
+                display_name = str(
+                    record.get("name") or record.get("remote_name") or "فایل نامشخص"
+                )
                 try:
                     parsed = parse_transfer_name(str(record.get("remote_name") or ""))
                     if not parsed or parsed[0] not in allowed_origins:
@@ -880,6 +919,9 @@ class BrowserSession:
                         if remote_id not in self._reported_download_skips:
                             self._reported_download_skips.add(remote_id)
                             self._emit("info", f"قبلاً دانلود شده و نادیده گرفته شد: {parsed[1]}")
+                            self._emit_activity(
+                                "download", parsed[1], "تکراری", "قبلاً با همین شناسه دانلود شده است"
+                            )
                         continue
                     endpoint = "File/DownloadFile"
                     if environment == "thinclient" and download_targets and download_targets[target]:
@@ -900,6 +942,9 @@ class BrowserSession:
                         if remote_id not in self._reported_download_skips:
                             self._reported_download_skips.add(remote_id)
                             self._emit("info", f"محتوای تکراری دانلود نشد: {parsed[1]}")
+                            self._emit_activity(
+                                "download", parsed[1], "تکراری", "محتوای یکسان قبلاً دریافت شده است"
+                            )
                         continue
                     destination = self._unused_destination(destination_dir, parsed[1])
                     temporary = None
@@ -927,9 +972,13 @@ class BrowserSession:
                     )
                     downloaded += 1
                     self._emit("success", f"دانلود شد: {destination.name}")
+                    self._emit_activity(
+                        "download", destination.name, "موفق", "فایل در پوشه مقصد ذخیره شد"
+                    )
                 except Exception as error:
                     failed += 1
                     self._emit("error", f"دانلود ناموفق بود: {error}")
+                    self._emit_activity("download", display_name, "خطا", str(error))
         finally:
             connection.close()
         return {"downloaded": downloaded, "skipped": skipped, "failed": failed}

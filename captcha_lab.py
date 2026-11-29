@@ -31,6 +31,7 @@ from ft_browser import app_data_dir
 from ft_runtime import (
     BrowserSession,
     DEFAULT_CAPTCHA_SELECTOR,
+    RuntimeActivity,
     RuntimeLog,
     RuntimeResult,
     RuntimeStarted,
@@ -321,6 +322,7 @@ class CaptchaLabApp:
         self.dashboard_canvas_items = {}
         self.dashboard_animation_angle = 0
         self.dashboard_refresh_after = None
+        self.pargar_test_filename = "ارسال آزمایشی"
         self.credential_status = tk.StringVar(
             value="اطلاعات ورود از ذخیرهٔ امن ویندوز بازیابی شد."
             if stored_username else "اطلاعات ورود هنوز ذخیره نشده است."
@@ -478,7 +480,7 @@ class CaptchaLabApp:
 
     def _build_dashboard_tab(self):
         heading = ttk.Frame(self.dashboard_tab)
-        heading.pack(fill="x", pady=(0, 12))
+        heading.pack(fill="x", pady=(0, 8))
         ttk.Label(
             heading,
             text="کنترل‌پنل عملیات",
@@ -487,17 +489,15 @@ class CaptchaLabApp:
         ).pack(fill="x")
         ttk.Label(
             heading,
-            text="وضعیت زنده ورود و پایش‌های خودکار؛ برای شروع یا توقف روی حلقه هر بخش کلیک کنید.",
+            text="وضعیت زنده ورود و پایش‌های خودکار؛ برای شروع یا توقف روی کلید هر بخش کلیک کنید.",
             style="Muted.TLabel",
             anchor="e",
         ).pack(fill="x", pady=(4, 0))
 
         services = ttk.Frame(self.dashboard_tab)
-        services.pack(fill="both", expand=True)
-        for column in range(2):
+        services.pack(fill="x")
+        for column in range(4):
             services.columnconfigure(column, weight=1, uniform="dashboard_columns")
-        for row in range(2):
-            services.rowconfigure(row, weight=1, uniform="dashboard_rows")
 
         cards = (
             ("login", "ورود به سامانه FT", self.dashboard_login_last, self._login),
@@ -508,8 +508,38 @@ class CaptchaLabApp:
         for index, (name, title, last_status, command) in enumerate(cards):
             self._build_dashboard_card(
                 services, name, title, last_status, command,
-                row=index // 2, column=1 - (index % 2),
+                row=0, column=3 - index,
             )
+
+        activity = ttk.LabelFrame(
+            self.dashboard_tab,
+            text="آخرین فعالیت‌های فایل و پیام",
+            style="Card.TLabelframe",
+            padding=(10, 7),
+        )
+        activity.pack(fill="both", pady=(6, 0))
+        self.dashboard_activity_tree = ttk.Treeview(
+            activity,
+            columns=("time", "service", "name", "result", "detail"),
+            show="headings",
+            height=6,
+            selectmode="browse",
+        )
+        activity_scrollbar = ttk.Scrollbar(
+            activity, orient="vertical", command=self.dashboard_activity_tree.yview
+        )
+        self.dashboard_activity_tree.configure(yscrollcommand=activity_scrollbar.set)
+        for column, title, width, anchor in (
+            ("time", "زمان", 75, "center"),
+            ("service", "بخش", 75, "center"),
+            ("name", "نام فایل/پیام", 210, "e"),
+            ("result", "نتیجه", 105, "center"),
+            ("detail", "توضیح", 330, "e"),
+        ):
+            self.dashboard_activity_tree.heading(column, text=title)
+            self.dashboard_activity_tree.column(column, width=width, anchor=anchor)
+        activity_scrollbar.pack(side="left", fill="y")
+        self.dashboard_activity_tree.pack(side="right", fill="both", expand=True)
 
         readiness = ttk.LabelFrame(
             self.dashboard_tab,
@@ -528,34 +558,40 @@ class CaptchaLabApp:
 
     def _build_dashboard_card(self, parent, name, title, last_status, command, *, row, column):
         card = ttk.LabelFrame(
-            parent, text=title, style="Card.TLabelframe", padding=(12, 8)
+            parent, text=title, style="Card.TLabelframe", padding=(8, 7)
         )
-        card.grid(row=row, column=column, sticky="nsew", padx=6, pady=6)
+        card.grid(row=row, column=column, sticky="nsew", padx=3, pady=3)
+        control = ttk.Frame(card, style="Card.TFrame")
+        control.pack(fill="x", pady=(0, 3))
         canvas = tk.Canvas(
-            card,
-            width=116,
-            height=116,
-            background=COLORS["surface"],
-            highlightthickness=0,
-            cursor="hand2",
+            control, width=80, height=42, background=COLORS["surface"],
+            highlightthickness=0, cursor="hand2",
         )
-        canvas.pack(pady=(0, 4))
-        ring = canvas.create_oval(12, 12, 104, 104, outline=COLORS["border"], width=8)
-        arc = canvas.create_arc(
-            12, 12, 104, 104, start=90, extent=0, style="arc",
-            outline=COLORS["primary"], width=8,
+        canvas.pack(side="left", padx=(0, 8))
+        track_left = canvas.create_oval(4, 6, 34, 36, fill=COLORS["inactive"], outline="")
+        track_middle = canvas.create_rectangle(19, 6, 61, 36, fill=COLORS["inactive"], outline="")
+        track_right = canvas.create_oval(46, 6, 76, 36, fill=COLORS["inactive"], outline="")
+        knob = canvas.create_oval(8, 10, 32, 34, fill="#FFFFFF", outline="#E4E7EC")
+        status_group = ttk.Frame(control, style="Card.TFrame")
+        status_group.pack(side="right", fill="x", expand=True)
+        state = ttk.Label(
+            status_group, text="در حال بررسی", style="Card.TLabel",
+            anchor="e", width=11, font=("Tahoma", 9, "bold"),
         )
-        symbol = canvas.create_text(
-            58, 49, text="…", fill=COLORS["warning"], font=("Tahoma", 28, "bold")
+        state.pack(side="right", fill="x", expand=True)
+        dot = tk.Label(
+            status_group, text="●", background=COLORS["surface"],
+            foreground=COLORS["warning"], font=("Tahoma", 11),
         )
-        state = canvas.create_text(
-            58, 79, text="در حال بررسی", fill=COLORS["muted"], font=("Tahoma", 9, "bold")
-        )
+        dot.pack(side="right", padx=(0, 6))
         canvas.bind("<Button-1>", lambda _event, action=command: action())
         add_tooltip(canvas, "برای شروع، توقف یا بررسی مجدد این بخش کلیک کنید.")
         self.dashboard_canvases[name] = canvas
         self.dashboard_canvas_items[name] = {
-            "ring": ring, "arc": arc, "symbol": symbol, "state": state,
+            "track": (track_left, track_middle, track_right),
+            "knob": knob,
+            "state": state,
+            "dot": dot,
         }
         ttk.Label(
             card,
@@ -563,7 +599,8 @@ class CaptchaLabApp:
             style="MutedCard.TLabel",
             anchor="center",
             justify="center",
-            wraplength=360,
+            width=22,
+            wraplength=165,
         ).pack(fill="x", pady=(4, 0))
 
     def _toggle_dashboard_upload(self):
@@ -596,25 +633,28 @@ class CaptchaLabApp:
         pargar_starting = self._pargar_preflight_pending()
         return {
             "login": {
-                "متصل": ("✓", "متصل", COLORS["success"], False),
-                "قطع": ("×", "قطع", COLORS["danger"], False),
-            }.get(self.ft_connection_state.get(), ("…", "در حال بررسی", COLORS["warning"], True)),
+                "متصل": ("متصل", COLORS["success"], True, False),
+                "قطع": ("قطع", COLORS["danger"], False, False),
+            }.get(
+                self.ft_connection_state.get(),
+                ("در حال بررسی", COLORS["warning"], None, True),
+            ),
             "upload": (
-                "↻", "در حال اجرا" if self.upload_task_id else "پایش فعال",
-                COLORS["primary"], True,
-            ) if upload_active else ("■", "متوقف", COLORS["inactive"], False),
+                "در حال ارسال" if self.upload_task_id else "پایش فعال",
+                COLORS["primary"], True, self.upload_task_id is not None,
+            ) if upload_active else ("متوقف", COLORS["inactive"], False, False),
             "download": (
-                "↻", "در حال اجرا" if self.download_task_id else "پایش فعال",
-                COLORS["primary"], True,
-            ) if download_active else ("■", "متوقف", COLORS["inactive"], False),
+                "در حال دریافت" if self.download_task_id else "پایش فعال",
+                COLORS["primary"], True, self.download_task_id is not None,
+            ) if download_active else ("متوقف", COLORS["inactive"], False, False),
             "pargar": (
-                "↻", "در حال بررسی" if pargar_starting else "پایش فعال",
-                COLORS["warning"] if pargar_starting else COLORS["primary"], True,
+                "در حال بررسی" if pargar_starting else "پایش فعال",
+                COLORS["warning"] if pargar_starting else COLORS["primary"],
+                True, pargar_starting,
             ) if (self.pargar_monitor.running or pargar_starting) else (
-                "×" if self.pargar_monitor_status.get() == "پایش شروع نشد." else "■",
                 "خطا" if self.pargar_monitor_status.get() == "پایش شروع نشد." else "متوقف",
                 COLORS["danger"] if self.pargar_monitor_status.get() == "پایش شروع نشد." else COLORS["inactive"],
-                False,
+                False, False,
             ),
         }
 
@@ -622,20 +662,26 @@ class CaptchaLabApp:
         if self.closing or not self.root.winfo_exists():
             return
         self.dashboard_animation_angle = (self.dashboard_animation_angle + 12) % 360
-        for name, (symbol, label, color, animated) in self._dashboard_service_states().items():
+        for name, (label, color, enabled, busy) in self._dashboard_service_states().items():
             canvas = self.dashboard_canvases.get(name)
             items = self.dashboard_canvas_items.get(name)
             if canvas is None or items is None:
                 continue
-            canvas.itemconfigure(items["ring"], outline=COLORS["border"])
-            canvas.itemconfigure(
-                items["arc"],
-                start=self.dashboard_animation_angle,
-                extent=285 if animated else 359.9,
-                outline=color,
-            )
-            canvas.itemconfigure(items["symbol"], text=symbol, fill=color)
-            canvas.itemconfigure(items["state"], text=label, fill=color)
+            track_color = color if enabled is not False or name == "login" else "#D0D5DD"
+            for track in items["track"]:
+                canvas.itemconfigure(track, fill=track_color)
+            if enabled is True:
+                knob_coords = (48, 10, 72, 34)
+            elif enabled is None:
+                knob_coords = (28, 10, 52, 34)
+            else:
+                knob_coords = (8, 10, 32, 34)
+            canvas.coords(items["knob"], *knob_coords)
+            items["state"].configure(text=label, foreground=color)
+            pulse = color
+            if busy and (self.dashboard_animation_angle // 24) % 2:
+                pulse = "#FBBF24"
+            items["dot"].configure(foreground=pulse)
 
         def readiness(label, ready):
             return f"{'●' if ready else '○'} {label}"
@@ -680,6 +726,23 @@ class CaptchaLabApp:
             variable.set(state)
         if message:
             self._set_dashboard_last("login", message)
+
+    def _add_dashboard_activity(self, service, name, result, detail):
+        tree = getattr(self, "dashboard_activity_tree", None)
+        if tree is None:
+            return
+        service_label = {
+            "upload": "آپلود",
+            "download": "دانلود",
+            "pargar": "پرگار",
+        }.get(service, service)
+        tree.insert(
+            "", 0,
+            values=(time.strftime("%H:%M:%S"), service_label, name, result, detail),
+        )
+        rows = tree.get_children()
+        for row in rows[50:]:
+            tree.delete(row)
 
     def _configure_styles(self):
         self.root.configure(background=COLORS["background"])
@@ -1506,6 +1569,7 @@ class CaptchaLabApp:
         self._log_pargar(
             "info", f"ارسال آزمایشی تأیید شد؛ فایل: {path.name}، تعداد گیرندگان: {len(receivers)}"
         )
+        self.pargar_test_filename = path.name
         self._submit_pargar(
             "pargar_test_send", self.pargar_monitor.send_test_zip,
             path, client, sender, receivers, body, subject, body,
@@ -1514,11 +1578,19 @@ class CaptchaLabApp:
 
     def _show_pargar_test_sent(self, mail_id):
         message = f"پیام آزمایشی پرگار ارسال شد. شناسه پیام {mail_id}"
+        self._add_dashboard_activity(
+            "pargar", getattr(self, "pargar_test_filename", "ارسال آزمایشی"),
+            "ارسال شد", f"شناسه پیام: {mail_id}"
+        )
         self._set_dashboard_last("pargar", message)
         self._log_pargar("success", message)
         self.status.set(message)
 
     def _show_pargar_sent_notification(self, payload):
+        self._add_dashboard_activity(
+            "pargar", payload["filename"], "ارسال شد",
+            f"شناسه پیام: {payload['mail_id']}",
+        )
         self._set_dashboard_last(
             "pargar", f"ارسال {payload['filename']} با شناسه {payload['mail_id']}"
         )
@@ -2985,6 +3057,14 @@ class CaptchaLabApp:
                 result = self.results.get_nowait()
             except queue.Empty:
                 break
+            if isinstance(result, RuntimeActivity):
+                self._add_dashboard_activity(
+                    result.service, result.name, result.result, result.detail
+                )
+                self._set_dashboard_last(
+                    result.service, f"{result.name}: {result.result} — {result.detail}"
+                )
+                continue
             if isinstance(result, RuntimeLog):
                 if result.message.startswith("نشست FT پایان یافته"):
                     self._set_ft_connection("در حال بررسی", result.message)

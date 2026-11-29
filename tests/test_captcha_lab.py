@@ -18,7 +18,7 @@ from ft_auto_uploader import (
     process_file,
     stage_download,
 )
-from ft_runtime import BrowserSession, RuntimeResult, capture_captcha_bytes
+from ft_runtime import BrowserSession, RuntimeActivity, RuntimeResult, capture_captcha_bytes
 from ft_runtime import load_model as load_runtime_model
 from ft_settings import load_settings
 
@@ -934,6 +934,12 @@ class BatchCaptureTest(unittest.TestCase):
                 self.assertEqual(
                     any("دو ردیف پیاپی" in message for message in messages), should_stop
                 )
+                activities = [
+                    item for item in list(results.queue)
+                    if isinstance(item, RuntimeActivity)
+                ]
+                self.assertEqual(len(activities), expected_calls)
+                self.assertTrue(all(item.service == "upload" for item in activities))
 
     def test_downloads_only_opposite_origin_and_blocks_reverse_upload(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1152,11 +1158,23 @@ class BatchCaptureTest(unittest.TestCase):
                             duplicates, destination, "thinclient", allow_same_origin=True
                         )
                         self.assertEqual(skipped, {"downloaded": 0, "skipped": 1, "failed": 0})
-                    messages = []
+                    emitted = []
                     while not session.results.empty():
-                        messages.append(session.results.get_nowait().message)
+                        emitted.append(session.results.get_nowait())
+                    messages = [item.message for item in emitted]
                     self.assertEqual(messages.count("قبلاً دانلود شده و نادیده گرفته شد: report.pdf"), 1)
                     self.assertEqual(messages.count("محتوای تکراری دانلود نشد: report.pdf"), 1)
+                    activities = [
+                        item for item in emitted if isinstance(item, RuntimeActivity)
+                    ]
+                    self.assertEqual(
+                        [(item.name, item.result) for item in activities],
+                        [
+                            ("report.pdf", "موفق"),
+                            ("report.pdf", "تکراری"),
+                            ("report.pdf", "تکراری"),
+                        ],
+                    )
             finally:
                 session.executor.shutdown(wait=False, cancel_futures=True)
 
@@ -1275,13 +1293,40 @@ class OrganizationalUiTest(unittest.TestCase):
             stop_upload.assert_called_once_with()
 
     def test_dashboard_distinguishes_connected_disconnected_and_checking(self):
-        canvas = self.app.dashboard_canvases["login"]
         items = self.app.dashboard_canvas_items["login"]
-        for state, symbol in (("متصل", "✓"), ("قطع", "×"), ("در حال بررسی", "…")):
+        for state in ("متصل", "قطع", "در حال بررسی"):
             with self.subTest(state=state):
                 self.app.ft_connection_state.set(state)
                 self.app._refresh_dashboard()
-                self.assertEqual(canvas.itemcget(items["symbol"], "text"), symbol)
+                self.assertEqual(items["state"].cget("text"), state)
+
+    def test_dashboard_lists_structured_file_and_pargar_activity(self):
+        self.app.results.put(RuntimeActivity(
+            "upload", "report.pdf", "موفق", "ارسال تأیید و فایل بایگانی شد"
+        ))
+        self.app.results.put(RuntimeActivity(
+            "download", "response.zip", "موفق", "فایل در پوشه مقصد ذخیره شد"
+        ))
+        self.app._poll_results()
+
+        rows = self.app.dashboard_activity_tree.get_children()
+        values = [self.app.dashboard_activity_tree.item(row, "values") for row in rows]
+        self.assertEqual(values[0][1:4], ("دانلود", "response.zip", "موفق"))
+        self.assertEqual(values[1][1:4], ("آپلود", "report.pdf", "موفق"))
+        self.assertIn("response.zip", self.app.dashboard_download_last.get())
+
+    def test_dashboard_activity_keeps_only_fifty_latest_rows(self):
+        for index in range(55):
+            self.app._add_dashboard_activity(
+                "upload", f"file-{index}.pdf", "موفق", "ثبت شد"
+            )
+
+        rows = self.app.dashboard_activity_tree.get_children()
+        self.assertEqual(len(rows), 50)
+        self.assertEqual(
+            self.app.dashboard_activity_tree.item(rows[0], "values")[2],
+            "file-54.pdf",
+        )
 
     def test_dashboard_reports_folder_and_credential_readiness_without_secrets(self):
         folder = Path(self.temporary.name)
@@ -1536,6 +1581,9 @@ class OrganizationalUiTest(unittest.TestCase):
         self.assertEqual(scheduled["delay"], 4000)
         self.assertGreaterEqual(notification.winfo_x(), 0)
         self.assertGreaterEqual(notification.winfo_y(), 0)
+        row = self.app.dashboard_activity_tree.get_children()[0]
+        values = self.app.dashboard_activity_tree.item(row, "values")
+        self.assertEqual(values[1:4], ("پرگار", "notice.zip", "ارسال شد"))
 
         scheduled["callback"]()
         self.assertIsNone(self.app.pargar_notification)
