@@ -76,6 +76,20 @@ COLORS = {
 
 AUTO_UPLOAD_INTERVAL_MS = 10_000
 AUTO_SAVE_DELAY_MS = 3_000
+UPLOAD_FOLDER_RULES = (
+    "فقط فایل‌های مستقیم پوشه بررسی می‌شوند و زیرپوشه‌ها پیمایش نمی‌شوند.\n"
+    "فایل‌های موقت .tmp، .part و .crdownload نادیده گرفته می‌شوند.\n"
+    "فقط نتیجه صریحاً سالم اسکن به صف نهایی می‌رود و فایل موفق سپس به _uploaded منتقل می‌شود."
+)
+DOWNLOAD_FOLDER_RULES = (
+    "فایل موجود بازنویسی نمی‌شود و دانلود تکراری بر اساس سابقه و SHA-256 کنترل می‌شود.\n"
+    "فقط فایل‌های دارای منشأ معتبر و مطابق محیط اجرا دریافت می‌شوند."
+)
+PARGAR_FOLDER_RULES = (
+    "فقط فایل‌های مستقیم پوشه بررسی می‌شوند و زیرپوشه‌ها پیمایش نمی‌شوند.\n"
+    "فقط ZIP پایدار دارای CMF هم‌نام و delivery_intent=pargar_auto مجاز است.\n"
+    "فایل‌های موقت و بسته‌های CAT-REQ، CAT-RSP و CAT-PKG رد می‌شوند."
+)
 ENVIRONMENT_LABELS = {
     "": "انتخاب نشده",
     "thinclient": "تین‌کلاینت",
@@ -298,6 +312,7 @@ class CaptchaLabApp:
         self.status = tk.StringVar(value="آماده")
         self.activity_status = tk.StringVar(value="آماده")
         self.current_work = tk.StringVar(value="—")
+        self.configuration_summary = tk.StringVar()
         self.sample_count = tk.StringVar()
 
         self._build_ui()
@@ -305,8 +320,9 @@ class CaptchaLabApp:
         for field in fields(AppSettings):
             variable = getattr(self, "environment_label" if field.name == "environment" else field.name)
             variable.trace_add("write", self._schedule_preferences_save)
-        for variable in (self.username, self.password, self.pargar_username, self.pargar_token):
-            variable.trace_add("write", self._schedule_preferences_save)
+            variable.trace_add("write", self._refresh_configuration_summary)
+        self.pargar_monitor_status.trace_add("write", self._refresh_configuration_summary)
+        self._refresh_configuration_summary()
         if not self.startup_warnings:
             self._save_preferences(announce=False)
         for warning in self.startup_warnings:
@@ -608,6 +624,28 @@ class CaptchaLabApp:
         elif status_variable is not None:
             status_variable.set(message)
 
+    def _refresh_configuration_summary(self, *_args):
+        def value(variable, fallback="—"):
+            try:
+                current = variable.get()
+            except tk.TclError:
+                return fallback
+            return current if str(current).strip() else fallback
+
+        upload_mode = "خودکار" if self.auto_upload_enabled.get() else "دستی"
+        download_mode = "خودکار" if self.auto_download_enabled.get() else "دستی"
+        process_existing = "با فایل‌های موجود" if self.pargar_process_existing.get() else "فقط فایل‌های جدید"
+        self.configuration_summary.set(
+            f"محیط اجرا: {value(self.environment_label, 'تعیین نشده')}\n"
+            f"آپلود — پوشه: {value(self.watch_dir)} | {upload_mode} | "
+            f"هر {value(self.upload_interval_seconds)} ثانیه | "
+            f"سقف: {value(self.max_files_per_run)} فایل، {value(self.max_file_size_mb)} MB\n"
+            f"دانلود — پوشه: {value(self.download_dir)} | {download_mode} | "
+            f"هر {value(self.download_interval_seconds)} ثانیه\n"
+            f"پرگار — پوشه: {value(self.pargar_watch_dir)} | {process_existing} | "
+            f"هر {value(self.pargar_poll_seconds)} ثانیه | {value(self.pargar_monitor_status)}"
+        )
+
     def _build_browser_tab(self):
         connection = ttk.LabelFrame(
             self.browser_tab, text="اتصال به سامانه", style="Card.TLabelframe", padding=18
@@ -891,9 +929,9 @@ class CaptchaLabApp:
         )
         self._button(
             self.login_settings_actions,
-            "ذخیره تنظیمات",
+            "ذخیره تنظیمات غیرحساس",
             self._save_preferences,
-            "تنظیمات غیرحساس رابط را در پروفایل کاربر ذخیره می‌کند.",
+            "فقط پوشه‌ها، بازه‌ها و گزینه‌های برنامه را ذخیره می‌کند؛ رمز و Token را ذخیره نمی‌کند.",
         ).grid(row=0, column=0, padx=5, sticky="ew")
         self._button(
             self.login_settings_actions,
@@ -904,7 +942,7 @@ class CaptchaLabApp:
         ).grid(row=0, column=1, padx=5, sticky="ew")
         self._button(
             self.login_settings_actions,
-            "ذخیره اطلاعات ورود",
+            "ذخیره امن نام کاربری و رمز",
             self._save_entered_credentials,
             "نام کاربری و رمز فعلی را فوراً با Windows DPAPI ذخیره می‌کند.",
             "Primary.TButton",
@@ -919,6 +957,26 @@ class CaptchaLabApp:
             style="MutedCard.TLabel",
             anchor="e",
         ).grid(row=6, column=0, columnspan=4, sticky="ew", padx=8, pady=(8, 2))
+        summary = ttk.LabelFrame(
+            self.login_tab,
+            text="خلاصه تنظیمات انتقال",
+            style="Card.TLabelframe",
+            padding=14,
+        )
+        summary.pack(fill="x", pady=(12, 0))
+        ttk.Label(
+            summary,
+            textvariable=self.configuration_summary,
+            style="Card.TLabel",
+            anchor="e",
+            justify="right",
+        ).pack(fill="x")
+        ttk.Label(
+            summary,
+            text="اطلاعات ورود فقط با دکمه ذخیره امن یا پس از ورود خودکار موفق ذخیره می‌شود.",
+            style="MutedCard.TLabel",
+            anchor="e",
+        ).pack(fill="x", pady=(8, 0))
         login.columnconfigure(1, weight=1)
         login.columnconfigure(2, weight=1)
         login.columnconfigure(3, weight=1)
@@ -1163,9 +1221,9 @@ class CaptchaLabApp:
         self.status.set("فهرست مخاطبین پرگار دریافت شد.")
 
     def _browse_pargar_folder(self):
-        folder = filedialog.askdirectory(title="انتخاب پوشه ورودی پرگار")
-        if folder:
-            self.pargar_watch_dir.set(folder)
+        if self._choose_folder(self.pargar_watch_dir, "انتخاب پوشه ورودی پرگار"):
+            self._log_pargar("info", f"قواعد پوشه انتخاب‌شده:\n{PARGAR_FOLDER_RULES}")
+            messagebox.showinfo("قواعد پایش پرگار", PARGAR_FOLDER_RULES)
 
     def _send_pargar_test_zip(self):
         title = "ارسال آزمایشی ZIP"
@@ -1819,10 +1877,12 @@ class CaptchaLabApp:
         )
 
     def _choose_download_folder(self):
-        self._choose_folder(
+        if self._choose_folder(
             self.download_dir,
             "پوشه مقصد دانلود را انتخاب کنید",
-        )
+        ):
+            self._log("info", f"قواعد پوشه دانلود:\n{DOWNLOAD_FOLDER_RULES}")
+            messagebox.showinfo("قواعد دانلود", DOWNLOAD_FOLDER_RULES)
 
     def _open_download_folder(self):
         self._open_folder(self.download_dir, "مقصد دانلود")
@@ -2126,6 +2186,8 @@ class CaptchaLabApp:
             "پوشه فایل‌های قابل آپلود را انتخاب کنید",
         ):
             self.auto_upload_warning = None
+            self._log("info", f"قواعد پوشه آپلود:\n{UPLOAD_FOLDER_RULES}")
+            messagebox.showinfo("قواعد پایش آپلود", UPLOAD_FOLDER_RULES)
 
     def _toggle_auto_upload(self):
         self.auto_upload_suspended = False
@@ -2325,28 +2387,7 @@ class CaptchaLabApp:
 
     def _save_changed_preferences(self):
         self.settings_save_pending = None
-        self._save_all_fields()
-
-    def _save_all_fields(self):
-        saved = self._save_preferences(announce=False)
-        credentials = (
-            (save_credentials, self.username.get(), self.password.get(), "FT"),
-            (
-                save_pargar_credentials,
-                self.pargar_username.get(),
-                self.pargar_token.get(),
-                "پرگار",
-            ),
-        )
-        for save, username, secret, label in credentials:
-            if not username.strip() or not secret.strip():
-                continue
-            try:
-                save(self.base_dir, username, secret)
-            except (OSError, RuntimeError, ValueError) as error:
-                saved = False
-                self._log("error", f"ذخیره خودکار اطلاعات ورود {label} ناموفق بود: {error}")
-        return saved
+        return self._save_preferences(announce=False)
 
     def _forget_credentials(self):
         if not messagebox.askyesno(

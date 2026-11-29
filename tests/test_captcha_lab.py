@@ -470,6 +470,26 @@ class BatchCaptureTest(unittest.TestCase):
         app._log.assert_called_once_with("error", message)
         showerror.assert_called_once_with("خطا", message)
 
+    def test_selecting_upload_folder_explains_processing_rules(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = CaptchaLabApp.__new__(CaptchaLabApp)
+            app.base_dir = Path(temporary)
+            app.watch_dir = Mock(**{"get.return_value": ""})
+            app.auto_upload_warning = "old"
+            app._save_preferences = Mock(return_value=True)
+            app._log = Mock()
+
+            with (
+                patch("captcha_lab.filedialog.askdirectory", return_value=temporary),
+                patch("captcha_lab.messagebox.showinfo") as showinfo,
+            ):
+                app._choose_upload_folder()
+
+        app.watch_dir.set.assert_called_once_with(temporary)
+        self.assertIsNone(app.auto_upload_warning)
+        self.assertIn("زیرپوشه‌ها", showinfo.call_args.args[1])
+        self.assertIn("نتیجه صریحاً سالم", showinfo.call_args.args[1])
+
     def test_empty_upload_folder_is_not_treated_as_current_directory(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
         app.upload_task_id = None
@@ -1034,46 +1054,21 @@ class BatchCaptureTest(unittest.TestCase):
 
 
 class CredentialPersistenceTest(unittest.TestCase):
-    def test_auto_save_persists_complete_credentials_and_preferences(self):
+    def test_auto_save_persists_only_non_sensitive_preferences(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
-        app.base_dir = Path("app-data")
-        app.username = Mock(**{"get.return_value": "ft-user"})
-        app.password = Mock(**{"get.return_value": "ft-password"})
-        app.pargar_username = Mock(**{"get.return_value": "pargar-user"})
-        app.pargar_token = Mock(**{"get.return_value": "pargar-token"})
+        app.settings_save_pending = "pending"
         app._save_preferences = Mock(return_value=True)
-        app._log = Mock()
 
         with (
             patch("captcha_lab.save_credentials") as save_ft,
             patch("captcha_lab.save_pargar_credentials") as save_pargar,
         ):
-            self.assertTrue(app._save_all_fields())
+            self.assertTrue(app._save_changed_preferences())
 
-        save_ft.assert_called_once_with(Path("app-data"), "ft-user", "ft-password")
-        save_pargar.assert_called_once_with(
-            Path("app-data"), "pargar-user", "pargar-token"
-        )
-        app._save_preferences.assert_called_once_with(announce=False)
-
-    def test_auto_save_preserves_stored_credentials_while_fields_are_incomplete(self):
-        app = CaptchaLabApp.__new__(CaptchaLabApp)
-        app.base_dir = Path("app-data")
-        app.username = Mock(**{"get.return_value": "ft-user"})
-        app.password = Mock(**{"get.return_value": ""})
-        app.pargar_username = Mock(**{"get.return_value": ""})
-        app.pargar_token = Mock(**{"get.return_value": "pargar-token"})
-        app._save_preferences = Mock(return_value=True)
-        app._log = Mock()
-
-        with (
-            patch("captcha_lab.save_credentials") as save_ft,
-            patch("captcha_lab.save_pargar_credentials") as save_pargar,
-        ):
-            app._save_all_fields()
-
+        self.assertIsNone(app.settings_save_pending)
         save_ft.assert_not_called()
         save_pargar.assert_not_called()
+        app._save_preferences.assert_called_once_with(announce=False)
 
     def test_auto_save_is_debounced_for_three_seconds(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
@@ -1164,6 +1159,27 @@ class OrganizationalUiTest(unittest.TestCase):
         self.assertEqual(settings.upload_interval_seconds, 25)
         self.assertEqual(settings.captcha_submit_delay_seconds, 3.5)
         self.assertTrue(settings.thinclient_test_download)
+
+    def test_login_summary_distinguishes_modes_paths_and_secure_storage(self):
+        self.app.watch_dir.set("C:/upload")
+        self.app.download_dir.set("C:/download")
+        self.app.pargar_watch_dir.set("C:/pargar")
+        self.app.upload_interval_seconds.set(20)
+        self.app.auto_download_enabled.set(True)
+        self.app._refresh_configuration_summary()
+
+        summary = self.app.configuration_summary.get()
+        self.assertIn("C:/upload", summary)
+        self.assertIn("هر 20 ثانیه", summary)
+        self.assertIn("C:/download", summary)
+        self.assertIn("C:/pargar", summary)
+        self.assertEqual(self.app.username.trace_info(), [])
+        button_texts = {
+            child.cget("text") for child in self.app.login_settings_actions.winfo_children()
+            if isinstance(child, ttk.Button)
+        }
+        self.assertIn("ذخیره تنظیمات غیرحساس", button_texts)
+        self.assertIn("ذخیره امن نام کاربری و رمز", button_texts)
 
     def test_status_bar_distinguishes_running_from_last_status(self):
         self.assertEqual(self.app.activity_status.get(), "آماده")
