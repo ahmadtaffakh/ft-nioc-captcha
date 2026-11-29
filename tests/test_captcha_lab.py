@@ -11,7 +11,13 @@ import tkinter as tk
 from tkinter import ttk
 
 from captcha_lab import AUTO_SAVE_DELAY_MS, COLORS, CaptchaLabApp
-from ft_auto_uploader import open_state, process_file
+from ft_auto_uploader import (
+    fingerprint,
+    open_state,
+    pending_downloads,
+    process_file,
+    stage_download,
+)
 from ft_runtime import BrowserSession, RuntimeResult, capture_captcha_bytes
 from ft_runtime import load_model as load_runtime_model
 from ft_settings import load_settings
@@ -969,9 +975,8 @@ class BatchCaptureTest(unittest.TestCase):
             session.page.evaluate.return_value = "test-role"
             session.context.request.get.side_effect = [groups, download]
             session.context.request.put.return_value = listing
-            destination = base / "downloads"
-            upload_dir = base / "uploads"
-            upload_dir.mkdir()
+            destination = upload_dir = base / "shared"
+            destination.mkdir()
             try:
                 with patch.object(session, "_ensure_file_manager"):
                     records = session.list_downloadable_files("intranet")
@@ -1012,6 +1017,67 @@ class BatchCaptureTest(unittest.TestCase):
         self.assertEqual(session.context.request.put.call_args.kwargs["headers"], {})
         self.assertEqual(result, {"downloaded": 1, "skipped": 0, "failed": 0})
         self.assertEqual(reverse, "downloaded")
+
+    def test_shared_folder_recovers_download_before_or_after_publication(self):
+        for already_published in (False, True):
+            with self.subTest(already_published=already_published), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory).resolve()
+                shared = base / "shared"
+                shared.mkdir()
+                temporary = shared / "report.part"
+                destination = shared / "report.pdf"
+                temporary.write_bytes(b"downloaded content")
+                file_hash = fingerprint(temporary)
+                connection = open_state(base / "state.db")
+                session = BrowserSession(base / "browser-profile", queue.Queue())
+                session.list_downloadable_files = Mock(return_value=[])
+                renamed_copy = shared / "renamed.pdf"
+                renamed_copy.write_bytes(temporary.read_bytes())
+                try:
+                    stage_download(connection, "remote-1", file_hash, temporary, destination, "thinclient")
+                    if already_published:
+                        temporary.rename(destination)
+                    with patch("ft_auto_uploader._write_network_debug"):
+                        outcome = process_file(
+                            connection, Mock(), Mock(), renamed_copy, shared / "_uploaded", 1,
+                            environment="intranet",
+                        )
+                    self.assertEqual(outcome, "downloaded")
+                    with patch.object(session, "_ensure_file_manager") as ensure_file_manager:
+                        result = session.download_available_files("intranet", shared, shared)
+                    ensure_file_manager.assert_not_called()
+                    self.assertEqual(result, {"downloaded": 1, "skipped": 0, "failed": 0})
+                    self.assertEqual(destination.read_bytes(), b"downloaded content")
+                    self.assertFalse(temporary.exists())
+                    self.assertEqual(pending_downloads(connection), [])
+                    self.assertEqual(
+                        connection.execute("SELECT remote_id FROM downloads").fetchall(),
+                        [("remote-1",)],
+                    )
+                finally:
+                    connection.close()
+                    session.executor.shutdown(wait=False, cancel_futures=True)
+
+    def test_recovering_download_preserves_conflicting_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            temporary = base / "report.part"
+            destination = base / "report.pdf"
+            temporary.write_bytes(b"downloaded content")
+            destination.write_bytes(b"existing content")
+            connection = open_state(base / "state.db")
+            session = BrowserSession(base / "browser-profile", queue.Queue())
+            try:
+                stage_download(connection, "remote-1", fingerprint(temporary), temporary,
+                               destination, "thinclient")
+                result = session.download_files([], base, "intranet", base)
+                self.assertEqual(result, {"downloaded": 0, "skipped": 0, "failed": 1})
+                self.assertEqual(destination.read_bytes(), b"existing content")
+                self.assertEqual(temporary.read_bytes(), b"downloaded content")
+                self.assertEqual(len(pending_downloads(connection)), 1)
+            finally:
+                connection.close()
+                session.executor.shutdown(wait=False, cancel_futures=True)
 
     def test_thinclient_loopback_downloads_its_own_uploaded_file_for_testing(self):
         with tempfile.TemporaryDirectory() as temporary:

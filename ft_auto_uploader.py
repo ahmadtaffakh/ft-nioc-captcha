@@ -343,6 +343,17 @@ def open_state(path: Path) -> sqlite3.Connection:
     connection.execute(
         "CREATE TABLE IF NOT EXISTS hidden_upload_history (fingerprint TEXT PRIMARY KEY)"
     )
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS pending_downloads (
+            remote_id TEXT PRIMARY KEY,
+            fingerprint TEXT NOT NULL UNIQUE,
+            temporary_path TEXT NOT NULL,
+            destination_path TEXT NOT NULL,
+            origin_environment TEXT NOT NULL
+        )
+        """
+    )
     return connection
 
 
@@ -390,7 +401,11 @@ def clear_upload_history(connection: sqlite3.Connection) -> list[tuple[str, str,
 def downloaded_fingerprint_exists(connection: sqlite3.Connection, file_hash: str) -> bool:
     return (
         connection.execute(
-            "SELECT 1 FROM downloads WHERE fingerprint = ?", (file_hash,)
+            """
+            SELECT 1 FROM downloads WHERE fingerprint = ?
+            UNION ALL SELECT 1 FROM pending_downloads WHERE fingerprint = ?
+            """,
+            (file_hash, file_hash),
         ).fetchone()
         is not None
     )
@@ -399,10 +414,43 @@ def downloaded_fingerprint_exists(connection: sqlite3.Connection, file_hash: str
 def downloaded_remote_id_exists(connection: sqlite3.Connection, remote_id: str) -> bool:
     return (
         connection.execute(
-            "SELECT 1 FROM downloads WHERE remote_id = ?", (remote_id,)
+            """
+            SELECT 1 FROM downloads WHERE remote_id = ?
+            UNION ALL SELECT 1 FROM pending_downloads WHERE remote_id = ?
+            """,
+            (remote_id, remote_id),
         ).fetchone()
         is not None
     )
+
+
+def stage_download(
+    connection: sqlite3.Connection,
+    remote_id: str,
+    file_hash: str,
+    temporary_path: Path,
+    destination_path: Path,
+    origin_environment: str,
+) -> None:
+    validate_environment(origin_environment)
+    with connection:
+        connection.execute(
+            """
+            INSERT INTO pending_downloads (
+                remote_id, fingerprint, temporary_path, destination_path, origin_environment
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (remote_id, file_hash, str(temporary_path), str(destination_path), origin_environment),
+        )
+
+
+def pending_downloads(connection: sqlite3.Connection) -> list[tuple[str, str, str, str, str]]:
+    return connection.execute(
+        """
+        SELECT remote_id, fingerprint, temporary_path, destination_path, origin_environment
+        FROM pending_downloads
+        """
+    ).fetchall()
 
 
 def save_download_state(
@@ -433,6 +481,20 @@ def save_download_state(
         ),
     )
     connection.commit()
+
+
+def complete_pending_download(
+    connection: sqlite3.Connection,
+    remote_id: str,
+    file_hash: str,
+    destination_path: Path,
+    origin_environment: str,
+) -> None:
+    with connection:
+        connection.execute(
+            "DELETE FROM pending_downloads WHERE remote_id = ?", (remote_id,)
+        )
+        save_download_state(connection, remote_id, file_hash, destination_path, origin_environment)
 
 
 def scan_result(item: dict) -> str:

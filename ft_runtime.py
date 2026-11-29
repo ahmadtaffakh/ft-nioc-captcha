@@ -9,6 +9,7 @@ import queue
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic
@@ -29,16 +30,19 @@ from captcha_training import (
 from ft_auto_uploader import (
     FILE_MANAGER_URL,
     clear_upload_history,
+    complete_pending_download,
     downloaded_fingerprint_exists,
     downloaded_remote_id_exists,
+    fingerprint,
     list_upload_history,
     list_candidate_files,
     opposite_environment,
     open_state,
     parse_transfer_name,
+    pending_downloads,
     process_file,
-    save_download_state,
     select_files_for_run,
+    stage_download,
     validate_environment,
     wait_for_file_manager,
 )
@@ -787,6 +791,38 @@ class BrowserSession:
             counter += 1
         return destination
 
+    @staticmethod
+    def _publish_download(temporary: Path, destination: Path, file_hash: str) -> None:
+        if destination.exists():
+            if fingerprint(destination) != file_hash:
+                raise FileExistsError(f"نام مقصد دانلود اشغال شده است: {destination.name}")
+            temporary.unlink(missing_ok=True)
+            return
+        if fingerprint(temporary) != file_hash:
+            raise ValueError("محتوای فایل موقت با سابقه دانلود تطابق ندارد.")
+        if os.name == "nt":
+            os.rename(temporary, destination)
+        else:
+            os.link(temporary, destination)
+            temporary.unlink()
+
+    def _recover_downloads(self, connection, destination_dir: Path) -> tuple[int, int]:
+        recovered = failed = 0
+        for remote_id, file_hash, source, target, origin in pending_downloads(connection):
+            destination = Path(target)
+            if destination.parent != destination_dir:
+                continue
+            try:
+                self._publish_download(Path(source), destination, file_hash)
+                complete_pending_download(connection, remote_id, file_hash, destination, origin)
+            except Exception as error:
+                failed += 1
+                self._emit("error", f"بازیابی دانلود {destination.name} ناموفق بود: {error}")
+            else:
+                recovered += 1
+                self._emit("success", f"دانلود بازیابی شد: {destination.name}")
+        return recovered, failed
+
     def download_files(
         self,
         records: list[dict],
@@ -804,8 +840,10 @@ class BrowserSession:
             allowed_origins.add(environment)
         destination_dir = Path(destination_dir).resolve()
         destination_dir.mkdir(parents=True, exist_ok=True)
-        if upload_dir and Path(upload_dir).resolve() == destination_dir:
-            raise ValueError("پوشه دانلود نباید همان پوشه ورودی آپلود باشد.")
+        with closing(open_state(self.profile_dir.parent / "state.db")) as connection:
+            downloaded, failed = self._recover_downloads(connection, destination_dir)
+        if not records:
+            return {"downloaded": downloaded, "skipped": 0, "failed": failed}
         self._ensure_file_manager()
         api_base, headers = self._transfer_file_manager(environment)
         download_targets = None
@@ -817,7 +855,7 @@ class BrowserSession:
                 if item.get("directory") is not True and item.get("id")
             }
         connection = open_state(self.profile_dir.parent / "state.db")
-        downloaded = skipped = failed = 0
+        skipped = 0
         try:
             for record in records:
                 if self.transfers_paused.is_set() or (cancelled is not None and cancelled.is_set()):
@@ -867,12 +905,16 @@ class BrowserSession:
                         ) as stream:
                             temporary = Path(stream.name)
                             stream.write(content)
-                        os.replace(temporary, destination)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        stage_download(connection, remote_id, file_hash, temporary, destination, parsed[0])
+                        staged_path = temporary
                         temporary = None
                     finally:
                         if temporary is not None:
                             temporary.unlink(missing_ok=True)
-                    save_download_state(
+                    self._publish_download(staged_path, destination, file_hash)
+                    complete_pending_download(
                         connection,
                         remote_id,
                         file_hash,
@@ -905,7 +947,7 @@ class BrowserSession:
             )
         else:
             records = self.list_downloadable_files(environment)
-        if not records or (cancelled is not None and cancelled.is_set()):
+        if cancelled is not None and cancelled.is_set():
             return empty
         if cancelled is not None:
             return self.download_files(
