@@ -104,11 +104,12 @@ class BatchCaptureTest(unittest.TestCase):
             success=app._show_pargar_test_sent,
         )
 
-    def test_successful_start_opens_main_upload_tab(self):
+    def test_successful_start_opens_main_dashboard_tab(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
         app._after_login = Mock()
+        app._set_ft_connection = Mock()
         app.notebook = Mock()
-        app.upload_tab = object()
+        app.dashboard_tab = object()
         app.auto_upload_enabled = Mock()
         app.auto_download_enabled = Mock()
         app._save_preferences = Mock()
@@ -117,7 +118,8 @@ class BatchCaptureTest(unittest.TestCase):
 
         app._after_start("ورود موفق", "user", "password")
 
-        app.notebook.select.assert_called_once_with(app.upload_tab)
+        app.notebook.select.assert_called_once_with(app.dashboard_tab)
+        app._set_ft_connection.assert_called_once_with("متصل", "ورود موفق")
         app._upload_folder.assert_called_once_with(automatic=True)
         app._download_available.assert_called_once_with(automatic=True)
 
@@ -1240,6 +1242,7 @@ class OrganizationalUiTest(unittest.TestCase):
         self.assertEqual(
             names,
             [
+                "کنترل‌پنل",
                 "ورود",
                 "آپلود",
                 "دانلود",
@@ -1253,7 +1256,49 @@ class OrganizationalUiTest(unittest.TestCase):
         )
         self.assertEqual(self.app.upload_tab.master, self.app.notebook)
         self.assertEqual(self.app.download_tab.master, self.app.notebook)
+        self.assertEqual(self.app.notebook.index("current"), 0)
         self.assertFalse(hasattr(self.app, "transfer_notebook"))
+
+    def test_dashboard_uses_existing_start_and_stop_actions(self):
+        with (
+            patch.object(self.app, "_start_auto_upload") as start_upload,
+            patch.object(self.app, "_stop_auto_upload") as stop_upload,
+        ):
+            self.app.auto_upload_enabled.set(False)
+            self.app.auto_upload_suspended = True
+            self.app._toggle_dashboard_upload()
+            start_upload.assert_called_once_with()
+
+            self.app.auto_upload_enabled.set(True)
+            self.app.auto_upload_suspended = False
+            self.app._toggle_dashboard_upload()
+            stop_upload.assert_called_once_with()
+
+    def test_dashboard_distinguishes_connected_disconnected_and_checking(self):
+        canvas = self.app.dashboard_canvases["login"]
+        items = self.app.dashboard_canvas_items["login"]
+        for state, symbol in (("متصل", "✓"), ("قطع", "×"), ("در حال بررسی", "…")):
+            with self.subTest(state=state):
+                self.app.ft_connection_state.set(state)
+                self.app._refresh_dashboard()
+                self.assertEqual(canvas.itemcget(items["symbol"], "text"), symbol)
+
+    def test_dashboard_reports_folder_and_credential_readiness_without_secrets(self):
+        folder = Path(self.temporary.name)
+        self.app.watch_dir.set(str(folder))
+        self.app.download_dir.set(str(folder))
+        self.app.pargar_watch_dir.set(str(folder))
+        self.app.environment_label.set("تین‌کلاینت")
+        self.app.password.set("top-secret")
+        self.app.ft_credentials_stored = True
+        self.app.pargar_credentials_stored = True
+        self.app._refresh_dashboard()
+
+        readiness = self.app.dashboard_readiness.get()
+        self.assertIn("● پوشه آپلود", readiness)
+        self.assertIn("● پوشه دانلود", readiness)
+        self.assertIn("● پوشه پرگار", readiness)
+        self.assertNotIn("top-secret", readiness)
 
     def test_valid_form_changes_are_saved_automatically(self):
         self.assertEqual(load_settings(self.app.base_dir).captcha_submit_delay_seconds, 1.0)
@@ -1511,7 +1556,7 @@ class OfficeUiTest(unittest.TestCase):
                 self.assertEqual(
                     names,
                     [
-                        "ورود", "آپلود", "دانلود", "گزارش",
+                        "کنترل‌پنل", "ورود", "آپلود", "دانلود", "گزارش",
                         "پرگار", "لاگ پرگار", "تاریخچه پرگار",
                     ],
                 )
