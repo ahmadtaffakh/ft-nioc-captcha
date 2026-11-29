@@ -122,6 +122,7 @@ class BatchCaptureTest(unittest.TestCase):
         app.queued_browser_tasks = set()
         app._current_settings = Mock(return_value=AppSettings(pargar_watch_dir="incoming"))
         app.pargar_monitor_status = Mock()
+        app.pargar_monitor_enabled = Mock()
         app.pargar_start_button = Mock()
         app._submit_pargar = Mock()
 
@@ -132,7 +133,22 @@ class BatchCaptureTest(unittest.TestCase):
         self.assertEqual(function.__name__, "inspect_pargar_folder")
         self.assertEqual(folder, Path("incoming"))
         self.assertIs(app._submit_pargar.call_args.kwargs["success"].__self__, app)
+        app.pargar_monitor_enabled.set.assert_called_once_with(True)
         app.pargar_monitor_status.set.assert_called_once_with("در حال بررسی پوشه...")
+
+    def test_pargar_monitor_checkbox_uses_existing_start_and_stop_actions(self):
+        app = CaptchaLabApp.__new__(CaptchaLabApp)
+        app.pargar_monitor_enabled = Mock()
+        app._start_pargar_monitor = Mock()
+        app._stop_pargar_monitor = Mock()
+
+        app.pargar_monitor_enabled.get.return_value = True
+        app._toggle_pargar_monitor()
+        app._start_pargar_monitor.assert_called_once_with()
+
+        app.pargar_monitor_enabled.get.return_value = False
+        app._toggle_pargar_monitor()
+        app._stop_pargar_monitor.assert_called_once_with()
 
     def test_failed_automatic_login_waits_for_manual_login(self):
         session = BrowserSession(Path("profile"), queue.Queue())

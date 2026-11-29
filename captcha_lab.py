@@ -289,6 +289,7 @@ class CaptchaLabApp:
         self.pargar_token = tk.StringVar()
         self.pargar_credential_status = tk.StringVar(value="توکن پرگار ذخیره نشده است.")
         self.pargar_monitor_status = tk.StringVar(value="پایش متوقف است.")
+        self.pargar_monitor_enabled = tk.BooleanVar(value=False)
         self.pargar_senders = []
         self.pargar_recipients = []
         self.pargar_sender_labels = {}
@@ -1062,6 +1063,17 @@ class CaptchaLabApp:
         ttk.Checkbutton(paths, text="پردازش فایل‌های موجود هنگام شروع", variable=self.pargar_process_existing).grid(
             row=1, column=0, sticky="e", padx=5, pady=4
         )
+        pargar_auto_check = ttk.Checkbutton(
+            paths,
+            text="پایش خودکار در این نشست",
+            variable=self.pargar_monitor_enabled,
+            command=self._toggle_pargar_monitor,
+        )
+        pargar_auto_check.grid(row=2, column=0, sticky="e", padx=5, pady=4)
+        add_tooltip(
+            pargar_auto_check,
+            "با فعال‌کردن، پایش پرگار شروع می‌شود؛ این انتخاب برای شروع خودکار برنامه ذخیره نمی‌شود.",
+        )
         paths.columnconfigure(1, weight=1)
 
         contacts = ttk.LabelFrame(content, text="فرستنده و گیرندگان", style="Card.TLabelframe", padding=10)
@@ -1346,7 +1358,9 @@ class CaptchaLabApp:
             settings = self._current_settings()
         except (OSError, RuntimeError, ValueError) as error:
             messagebox.showerror("شروع پایش پرگار", str(error))
+            self.pargar_monitor_enabled.set(False)
             return
+        self.pargar_monitor_enabled.set(True)
         self.pargar_monitor_status.set("در حال بررسی پوشه...")
         self.pargar_start_button.state(["disabled"])
         self._submit_pargar(
@@ -1369,6 +1383,7 @@ class CaptchaLabApp:
                 raise ValueError("یک فرستنده و حداقل یک گیرنده انتخاب کنید.")
             client = self._pargar_client()
             if not self._save_preferences(announce=False):
+                self.pargar_monitor_enabled.set(False)
                 return
             save_pargar_credentials(self.base_dir, self.pargar_username.get(), self.pargar_token.get())
             self.pargar_monitor.start(
@@ -1378,6 +1393,7 @@ class CaptchaLabApp:
             )
         except (OSError, RuntimeError, ValueError) as error:
             messagebox.showerror("شروع پایش پرگار", str(error))
+            self.pargar_monitor_enabled.set(False)
             self.pargar_monitor_status.set("پایش شروع نشد.")
             return
         self.pargar_monitor_status.set("پایش فعال است.")
@@ -1385,12 +1401,20 @@ class CaptchaLabApp:
         self.pargar_stop_button.state(["!disabled"])
 
     def _stop_pargar_monitor(self):
+        self.pargar_monitor_enabled.set(False)
         self.pargar_monitor.stop()
         self.pargar_monitor_status.set("در حال توقف...")
         self.pargar_stop_button.state(["disabled"])
 
+    def _toggle_pargar_monitor(self):
+        if self.pargar_monitor_enabled.get():
+            self._start_pargar_monitor()
+        else:
+            self._stop_pargar_monitor()
+
     def _refresh_pargar_monitor_ui(self):
         if not self.pargar_monitor.running and not self._pargar_preflight_pending():
+            self.pargar_monitor_enabled.set(False)
             self.pargar_monitor_status.set("پایش متوقف است.")
             self.pargar_start_button.state(["!disabled"])
             self.pargar_stop_button.state(["disabled"])
