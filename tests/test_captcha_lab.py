@@ -1130,12 +1130,12 @@ class OrganizationalUiTest(unittest.TestCase):
         self.assertEqual(
             names,
             [
-                "اطلاعات ورود",
-                "آپلود فایل",
-                "دانلود فایل",
-                "اتصال و CAPTCHA",
-                "داده و آموزش",
-                "خروجی و گزارش",
+                "ورود",
+                "آپلود",
+                "دانلود",
+                "اتصال/CAPTCHA",
+                "آموزش",
+                "گزارش",
                 "پرگار",
                 "لاگ پرگار",
                 "تاریخچه پرگار",
@@ -1180,6 +1180,12 @@ class OrganizationalUiTest(unittest.TestCase):
         }
         self.assertIn("ذخیره تنظیمات غیرحساس", button_texts)
         self.assertIn("ذخیره امن نام کاربری و رمز", button_texts)
+
+    def test_primary_fields_and_environment_combos_are_compact(self):
+        self.assertEqual(int(self.app.username_entry.cget("width")), 24)
+        self.assertEqual(int(self.app.password_entry.cget("width")), 24)
+        self.assertEqual(int(self.app.upload_environment.cget("width")), 24)
+        self.assertEqual(int(self.app.download_environment.cget("width")), 24)
 
     def test_status_bar_distinguishes_running_from_last_status(self):
         self.assertEqual(self.app.activity_status.get(), "آماده")
@@ -1366,8 +1372,8 @@ class OfficeUiTest(unittest.TestCase):
                 self.assertEqual(
                     names,
                     [
-                        "اطلاعات ورود", "آپلود فایل", "دانلود فایل",
-                        "خروجی و گزارش", "پرگار", "لاگ پرگار", "تاریخچه پرگار",
+                        "ورود", "آپلود", "دانلود", "گزارش",
+                        "پرگار", "لاگ پرگار", "تاریخچه پرگار",
                     ],
                 )
                 self.assertIn("FT Office", root.title())

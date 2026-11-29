@@ -390,13 +390,13 @@ class CaptchaLabApp:
         self.browser_tab = ttk.Frame(self.notebook, padding=16)
         self.data_tab = ttk.Frame(self.notebook, padding=16)
         self.output_tab = ttk.Frame(self.notebook, padding=16)
-        self.notebook.add(self.login_tab, text="  اطلاعات ورود  ")
-        self.notebook.add(self.upload_tab, text="  آپلود فایل  ")
-        self.notebook.add(self.download_tab, text="  دانلود فایل  ")
+        self.notebook.add(self.login_tab, text="  ورود  ")
+        self.notebook.add(self.upload_tab, text="  آپلود  ")
+        self.notebook.add(self.download_tab, text="  دانلود  ")
         if not self.office_mode:
-            self.notebook.add(self.browser_tab, text="  اتصال و CAPTCHA  ")
-            self.notebook.add(self.data_tab, text="  داده و آموزش  ")
-        self.notebook.add(self.output_tab, text="  خروجی و گزارش  ")
+            self.notebook.add(self.browser_tab, text="  اتصال/CAPTCHA  ")
+            self.notebook.add(self.data_tab, text="  آموزش  ")
+        self.notebook.add(self.output_tab, text="  گزارش  ")
         self.notebook.add(self.pargar_tab, text="  پرگار  ")
         self.notebook.add(self.pargar_log_tab, text="  لاگ پرگار  ")
         self.notebook.add(self.pargar_history_tab, text="  تاریخچه پرگار  ")
@@ -554,8 +554,8 @@ class CaptchaLabApp:
             "TNotebook.Tab",
             background="#E4EAF1",
             foreground=COLORS["muted"],
-            font=("Tahoma", 10, "bold"),
-            padding=(18, 10),
+            font=("Tahoma", 9, "bold"),
+            padding=(7, 8),
         )
         style.map(
             "TNotebook.Tab",
@@ -841,23 +841,25 @@ class CaptchaLabApp:
         ttk.Label(login, text="نام کاربری", style="Card.TLabel").grid(
             row=0, column=0, sticky="e", padx=8, pady=8
         )
-        username_entry = ttk.Entry(login, textvariable=self.username, width=32, justify="left")
-        username_entry.grid(
-            row=0, column=1, columnspan=3, sticky="ew", padx=8, pady=8
+        self.username_entry = ttk.Entry(
+            login, textvariable=self.username, width=24, justify="left"
         )
-        add_tooltip(username_entry, "نام کاربری سامانه؛ پس از ورود خودکار موفق می‌تواند امن ذخیره شود.")
+        self.username_entry.grid(
+            row=0, column=1, sticky="e", padx=8, pady=8
+        )
+        add_tooltip(self.username_entry, "نام کاربری سامانه؛ پس از ورود خودکار موفق می‌تواند امن ذخیره شود.")
         ttk.Label(login, text="رمز عبور", style="Card.TLabel").grid(
             row=1, column=0, sticky="e", padx=8, pady=8
         )
-        password_entry = ttk.Entry(
-            login, textvariable=self.password, show="●", width=32, justify="left"
+        self.password_entry = ttk.Entry(
+            login, textvariable=self.password, show="●", width=24, justify="left"
         )
-        password_entry.grid(
-            row=1, column=1, columnspan=3, sticky="ew", padx=8, pady=8
+        self.password_entry.grid(
+            row=1, column=1, sticky="e", padx=8, pady=8
         )
-        for entry in (username_entry, password_entry):
+        for entry in (self.username_entry, self.password_entry):
             entry.bind("<Return>", lambda _event: self._login())
-        add_tooltip(password_entry, "رمز در Log نمایش داده نمی‌شود و با Windows DPAPI محافظت می‌شود.")
+        add_tooltip(self.password_entry, "رمز در Log نمایش داده نمی‌شود و با Windows DPAPI محافظت می‌شود.")
         ttk.Label(login, text="حداقل اطمینان مدل", style="Card.TLabel").grid(
             row=2, column=0, sticky="e", padx=8, pady=8
         )
@@ -970,6 +972,7 @@ class CaptchaLabApp:
             style="Card.TLabel",
             anchor="e",
             justify="right",
+            wraplength=900,
         ).pack(fill="x")
         ttk.Label(
             summary,
@@ -977,9 +980,7 @@ class CaptchaLabApp:
             style="MutedCard.TLabel",
             anchor="e",
         ).pack(fill="x", pady=(8, 0))
-        login.columnconfigure(1, weight=1)
-        login.columnconfigure(2, weight=1)
-        login.columnconfigure(3, weight=1)
+        login.grid_anchor("e")
 
     def _build_pargar_tab(self):
         self.pargar_canvas = tk.Canvas(
@@ -1014,13 +1015,17 @@ class CaptchaLabApp:
         url_entry.grid(row=0, column=0, columnspan=3, sticky="ew", padx=5, pady=4)
         add_tooltip(url_entry, "نشانی سامانه تا مسیر Fonix، مانند https://server/Fonix")
         ttk.Label(api, text="نام کاربری:").grid(row=1, column=3, sticky="e", padx=5, pady=4)
-        username_entry = ttk.Entry(api, textvariable=self.pargar_username, justify="left")
+        username_entry = ttk.Entry(
+            api, textvariable=self.pargar_username, width=24, justify="left"
+        )
         username_entry.grid(
             row=1, column=2, sticky="ew", padx=5, pady=4
         )
         add_tooltip(username_entry, "نام کاربری همان حسابی است که برای API Token پرگار استفاده می‌شود.")
         ttk.Label(api, text="API Token:").grid(row=1, column=1, sticky="e", padx=5, pady=4)
-        token_entry = ttk.Entry(api, textvariable=self.pargar_token, show="*", justify="left")
+        token_entry = ttk.Entry(
+            api, textvariable=self.pargar_token, show="*", width=24, justify="left"
+        )
         token_entry.grid(
             row=1, column=0, sticky="ew", padx=5, pady=4
         )
@@ -1627,16 +1632,17 @@ class CaptchaLabApp:
         ttk.Label(upload, text="محیط اجرا", style="Card.TLabel").grid(
             row=0, column=0, sticky="e", padx=8, pady=10
         )
-        environment = ttk.Combobox(
+        self.upload_environment = ttk.Combobox(
             upload,
             textvariable=self.environment_label,
             values=list(ENVIRONMENT_LABELS.values()),
             state="readonly",
+            width=24,
             justify="right",
         )
-        environment.grid(row=0, column=1, columnspan=3, sticky="ew", padx=8, pady=10)
-        environment.bind("<<ComboboxSelected>>", lambda _event: self._save_preferences(False))
-        add_tooltip(environment, "محیط نامشخص اجازه آپلود یا دانلود نمی‌دهد.")
+        self.upload_environment.grid(row=0, column=1, sticky="e", padx=8, pady=10)
+        self.upload_environment.bind("<<ComboboxSelected>>", lambda _event: self._save_preferences(False))
+        add_tooltip(self.upload_environment, "محیط نامشخص اجازه آپلود یا دانلود نمی‌دهد.")
         ttk.Label(upload, text="پوشه ورودی", style="Card.TLabel").grid(
             row=1, column=0, sticky="e", padx=8, pady=10
         )
@@ -1746,15 +1752,16 @@ class CaptchaLabApp:
         ttk.Label(card, text="محیط اجرا", style="Card.TLabel").grid(
             row=0, column=0, sticky="e", padx=8, pady=8
         )
-        environment = ttk.Combobox(
+        self.download_environment = ttk.Combobox(
             card,
             textvariable=self.environment_label,
             values=list(ENVIRONMENT_LABELS.values()),
             state="readonly",
+            width=24,
             justify="right",
         )
-        environment.grid(row=0, column=1, sticky="ew", padx=8, pady=8)
-        environment.bind("<<ComboboxSelected>>", lambda _event: self._save_preferences(False))
+        self.download_environment.grid(row=0, column=1, sticky="e", padx=8, pady=8)
+        self.download_environment.bind("<<ComboboxSelected>>", lambda _event: self._save_preferences(False))
         ttk.Label(card, text="پوشه مقصد", style="Card.TLabel").grid(
             row=1, column=0, sticky="e", padx=8, pady=8
         )
