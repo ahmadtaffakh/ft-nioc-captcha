@@ -20,8 +20,10 @@ import shutil
 import sqlite3
 import tempfile
 import time
-from contextlib import contextmanager
-from pathlib import Path
+import zipfile
+from contextlib import contextmanager, nullcontext
+from io import BytesIO
+from pathlib import Path, PureWindowsPath
 
 from ft_browser import app_data_dir, launch_persistent_session
 
@@ -49,9 +51,15 @@ CMF_TRANSFER_PREFIXES = {
     "thinclient": "__FT_TC_CMF__",
     "intranet": "__FT_IN_CMF__",
 }
+ZIP_TRANSFER_PREFIXES = {
+    "thinclient": "__FT_TC_ZIP__",
+    "intranet": "__FT_IN_ZIP__",
+}
+ZIP_TRANSFER_SUFFIXES = {".req", ".rsp", ".json", ".har", ".exe"}
 RESERVED_TRANSFER_PREFIXES = (
     *TRANSFER_PREFIXES.values(),
     *CMF_TRANSFER_PREFIXES.values(),
+    *ZIP_TRANSFER_PREFIXES.values(),
 )
 
 
@@ -74,6 +82,8 @@ def tagged_transfer_name(name: str, environment: str) -> str:
         raise ValueError("نام فایل از نشان رزروشده انتقال استفاده می‌کند.")
     if Path(name).suffix.lower() == ".cmf":
         return CMF_TRANSFER_PREFIXES[environment] + str(Path(name).with_suffix(".txt"))
+    if Path(name).suffix.lower() in ZIP_TRANSFER_SUFFIXES:
+        return ZIP_TRANSFER_PREFIXES[environment] + name + ".zip"
     return TRANSFER_PREFIXES[environment] + name
 
 
@@ -81,27 +91,53 @@ def parse_transfer_name(name: str) -> tuple[str, str] | None:
     if Path(name).name != name:
         return None
     transfer_types = (
-        (TRANSFER_PREFIXES, False),
-        (CMF_TRANSFER_PREFIXES, True),
+        (TRANSFER_PREFIXES, ""),
+        (CMF_TRANSFER_PREFIXES, ".txt"),
+        (ZIP_TRANSFER_PREFIXES, ".zip"),
     )
-    for prefixes, restore_cmf in transfer_types:
+    for prefixes, wrapper in transfer_types:
         for environment, prefix in prefixes.items():
             if not name.startswith(prefix):
                 continue
             original = name[len(prefix) :]
+            if wrapper:
+                if len(original) <= len(wrapper) or not original.endswith(wrapper):
+                    return None
+                original = original[:-len(wrapper)]
+                if wrapper == ".txt":
+                    original += ".cmf"
+                elif Path(original).suffix.lower() not in ZIP_TRANSFER_SUFFIXES:
+                    return None
             if (
                 not original
                 or original in {".", ".."}
                 or Path(original).name != original
+                or any(character in original for character in '/\\:<>"|?*\x00')
+                or (wrapper == ".zip" and PureWindowsPath(original).is_reserved())
                 or original.startswith(RESERVED_TRANSFER_PREFIXES)
             ):
                 return None
-            if restore_cmf:
-                if Path(original).suffix != ".txt":
-                    return None
-                original = str(Path(original).with_suffix(".cmf"))
             return environment, original
     return None
+
+
+def unwrap_transfer_content(remote_name: str, original_name: str, content: bytes) -> bytes:
+    if not remote_name.startswith(tuple(ZIP_TRANSFER_PREFIXES.values())):
+        return content
+    with zipfile.ZipFile(BytesIO(content)) as archive:
+        entries = archive.infolist()
+        if len(entries) != 1:
+            raise ValueError("بسته انتقال باید دقیقاً یک فایل داشته باشد.")
+        entry = entries[0]
+        if (
+            entry.orig_filename != original_name
+            or entry.compress_type != zipfile.ZIP_STORED
+            or entry.file_size != entry.compress_size
+            or entry.file_size > len(content)
+            or ((entry.external_attr >> 16) & 0o170000) not in {0, 0o100000}
+        ):
+            raise ValueError("محتوای بسته انتقال معتبر نیست.")
+        return archive.read(entry)
 
 
 @contextmanager
@@ -111,10 +147,14 @@ def staged_transfer_path(path: Path, environment: str):
     staging_dir = Path(tempfile.mkdtemp(prefix=".ft-transfer-", dir=path.parent))
     staged = staging_dir / tagged_name
     try:
-        try:
-            os.link(path, staged)
-        except OSError:
-            shutil.copy2(path, staged)
+        if path.suffix.lower() in ZIP_TRANSFER_SUFFIXES:
+            with zipfile.ZipFile(staged, "w") as archive:
+                archive.write(path, arcname=path.name)
+        else:
+            try:
+                os.link(path, staged)
+            except OSError:
+                shutil.copy2(path, staged)
         yield staged
     finally:
         staged.unlink(missing_ok=True)
@@ -548,9 +588,9 @@ def wait_for_file_manager(page, login_timeout_ms: int, login_handler=None) -> No
         handler(upload_button, login_timeout_ms)
 
 
-def upload_file(page, path: Path, environment: str) -> str:
+def upload_file(page, path: Path, environment: str, *, staged_path: Path | None = None) -> str:
     try:
-        return _upload_file(page, path, environment)
+        return _upload_file(page, path, environment, staged_path=staged_path)
     except Exception as upload_error:
         cancel = None
         try:
@@ -570,8 +610,9 @@ def upload_file(page, path: Path, environment: str) -> str:
         raise
 
 
-def _upload_file(page, path: Path, environment: str) -> str:
-    with staged_transfer_path(path, environment) as staged:
+def _upload_file(page, path: Path, environment: str, *, staged_path: Path | None = None) -> str:
+    staging = nullcontext(staged_path) if staged_path else staged_transfer_path(path, environment)
+    with staging as staged:
         with page.expect_file_chooser(timeout=10_000) as file_chooser_info:
             page.locator("button.mr-5").first.click()
         file_chooser_info.value.set_files(str(staged))
@@ -760,7 +801,14 @@ def process_file(
         if claim.rowcount != 1:
             return "upload_pending"
         try:
-            scan_file_id = upload_file(page, path, environment)
+            if environment == "intranet" and path.suffix.lower() in ZIP_TRANSFER_SUFFIXES:
+                with staged_transfer_path(path, environment) as staged:
+                    expected_size = staged.stat().st_size
+                    scan_file_id = upload_file(page, path, environment, staged_path=staged)
+            else:
+                scan_file_id = upload_file(page, path, environment)
+                if environment == "intranet":
+                    expected_size = path.stat().st_size
         except UnsupportedUploadError:
             save_state(connection, file_hash, path, "", "unsupported")
             _report(emit, "warning", f"پسوند فایل در FT مجاز نیست؛ از فایل عبور شد: {path.name}")
@@ -772,7 +820,7 @@ def process_file(
                 list_intranet_items,
                 previous_intranet_ids,
                 scan_file_id,
-                path.stat().st_size,
+                expected_size,
             )
             save_state(connection, file_hash, path, remote_id, "queued")
             archived = archive_file(path, archive_dir)

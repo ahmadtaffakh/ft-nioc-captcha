@@ -43,6 +43,7 @@ from ft_auto_uploader import (
     process_file,
     select_files_for_run,
     stage_download,
+    unwrap_transfer_content,
     validate_environment,
     wait_for_file_manager,
 )
@@ -892,7 +893,7 @@ class BrowserSession:
                     )
                     if not response.ok:
                         raise RuntimeError(f"دانلود با HTTP {response.status} ناموفق بود.")
-                    content = response.body()
+                    content = unwrap_transfer_content(record["remote_name"], parsed[1], response.body())
                     file_hash = hashlib.sha256(content).hexdigest()
                     if downloaded_fingerprint_exists(connection, file_hash):
                         skipped += 1

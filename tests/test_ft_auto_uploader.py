@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+import zipfile
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import ANY, MagicMock, Mock, call, patch
 
@@ -21,8 +23,37 @@ from ft_auto_uploader import (
     staged_transfer_path,
     tagged_transfer_name,
     upload_file,
+    unwrap_transfer_content,
     wait_for_file_manager,
 )
+
+
+class ZipTransferTest(unittest.TestCase):
+    def test_round_trip_in_both_environments(self):
+        payload = bytes(range(256))
+        with tempfile.TemporaryDirectory() as folder:
+            for environment in ("intranet", "thinclient"):
+                for suffix in (".req", ".rsp", ".json", ".HAR", ".exe"):
+                    with self.subTest(environment=environment, suffix=suffix):
+                        source = Path(folder) / ("document" + suffix)
+                        source.write_bytes(payload)
+                        with staged_transfer_path(source, environment) as staged:
+                            self.assertEqual(staged.suffix, ".zip")
+                            self.assertEqual(parse_transfer_name(staged.name), (environment, source.name))
+                            self.assertEqual(
+                                unwrap_transfer_content(staged.name, source.name, staged.read_bytes()),
+                                payload,
+                            )
+                        self.assertFalse(staged.exists())
+
+    def test_rejects_mismatched_member_and_preserves_ordinary_zip(self):
+        stream = BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr("../document.json", b"{}")
+        content = stream.getvalue()
+        with self.assertRaises(ValueError):
+            unwrap_transfer_content("__FT_IN_ZIP__document.json.zip", "document.json", content)
+        self.assertEqual(unwrap_transfer_content("__FT_IN__ordinary.zip", "ordinary.zip", content), content)
 
 
 class NetworkDebugTest(unittest.TestCase):
