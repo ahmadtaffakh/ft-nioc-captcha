@@ -11,8 +11,8 @@ from pathlib import Path
 from ctypes import wintypes
 
 
-APP_VERSION = "0.7.3"
-OFFICE_VERSION = "0.7.6"
+APP_VERSION = "0.7.4"
+OFFICE_VERSION = "0.7.7"
 SETTINGS_FILENAME = "settings.json"
 CREDENTIALS_FILENAME = "credentials.dat"
 PARGAR_CREDENTIALS_FILENAME = "pargar-credentials.dat"

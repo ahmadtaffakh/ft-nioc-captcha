@@ -6,8 +6,10 @@ import unittest
 from pathlib import Path
 
 from ft_settings import (
+    APP_VERSION,
     AppSettings,
     CREDENTIALS_FILENAME,
+    OFFICE_VERSION,
     PARGAR_CREDENTIALS_FILENAME,
     delete_credentials,
     load_credentials,
@@ -20,6 +22,10 @@ from ft_settings import (
 
 
 class SettingsTest(unittest.TestCase):
+    def test_release_versions_match_current_build(self):
+        self.assertEqual(APP_VERSION, "0.7.4")
+        self.assertEqual(OFFICE_VERSION, "0.7.7")
+
     def test_missing_settings_use_documented_defaults(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings = load_settings(Path(temporary))
