@@ -427,7 +427,8 @@ class CaptchaLabApp:
             style="Activity.TLabel",
         ).grid(row=0, column=1, sticky="e", padx=8)
         self.status_progress = ttk.Progressbar(
-            status_bar, mode="indeterminate", length=80
+            status_bar, style="Activity.Horizontal.TProgressbar",
+            mode="indeterminate", length=80, maximum=24,
         )
         self.status_progress.grid(row=0, column=0, sticky="w")
         transfer_actions = ttk.Frame(status_bar)
@@ -564,6 +565,11 @@ class CaptchaLabApp:
             foreground=[("selected", COLORS["navy"])],
         )
         style.configure("StatusBar.TFrame", background="#E8EEF5")
+        style.configure(
+            "Activity.Horizontal.TProgressbar",
+            background=COLORS["primary"],
+            troughcolor=COLORS["surface"],
+        )
         style.configure(
             "StatusTitle.TLabel",
             background="#E8EEF5",
@@ -2476,7 +2482,7 @@ class CaptchaLabApp:
         if not hasattr(self, "status_progress"):
             return
         if busy:
-            self.status_progress.start(12)
+            self.status_progress.start(40)
         else:
             self.status_progress.stop()
 

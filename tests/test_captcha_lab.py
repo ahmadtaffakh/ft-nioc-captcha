@@ -1317,6 +1317,20 @@ class OrganizationalUiTest(unittest.TestCase):
         self.app._sync_activity_status()
         self.assertEqual(self.app.activity_status.get(), "آماده")
 
+    def test_status_indicator_moves_during_work_and_resets_when_idle(self):
+        progress = self.app.status_progress
+        elapsed = tk.BooleanVar(self.root)
+        self.app._mark_task_started("auto_download_files-1")
+        self.root.after(160, elapsed.set, True)
+        self.root.wait_variable(elapsed)
+        self.assertGreater(float(progress["value"]), 0)
+
+        self.app.active_tasks.clear()
+        self.app._sync_activity_status()
+        self.root.after(120, elapsed.set, False)
+        self.root.wait_variable(elapsed)
+        self.assertEqual(float(progress["value"]), 0)
+
     def test_window_close_minimizes_to_system_tray(self):
         with patch.object(self.app, "_ensure_tray_icon", return_value=True), patch.object(
             self.root, "withdraw"
