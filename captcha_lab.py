@@ -564,14 +564,31 @@ class CaptchaLabApp:
         control = ttk.Frame(card, style="Card.TFrame")
         control.pack(fill="x", pady=(0, 3))
         canvas = tk.Canvas(
-            control, width=80, height=42, background=COLORS["surface"],
+            control, width=81, height=44, background=COLORS["surface"],
             highlightthickness=0, cursor="hand2",
         )
         canvas.pack(side="left", padx=(0, 8))
-        track_left = canvas.create_oval(4, 6, 34, 36, fill=COLORS["inactive"], outline="")
-        track_middle = canvas.create_rectangle(19, 6, 61, 36, fill=COLORS["inactive"], outline="")
-        track_right = canvas.create_oval(46, 6, 76, 36, fill=COLORS["inactive"], outline="")
-        knob = canvas.create_oval(8, 10, 32, 34, fill="#FFFFFF", outline="#E4E7EC")
+        shadow_left = canvas.create_oval(6, 9, 36, 39, fill="#B8C0CC", outline="")
+        shadow_middle = canvas.create_rectangle(21, 9, 63, 39, fill="#B8C0CC", outline="")
+        shadow_right = canvas.create_oval(48, 9, 78, 39, fill="#B8C0CC", outline="")
+        track_left = canvas.create_oval(
+            4, 5, 34, 35, fill=COLORS["inactive"], outline="#7C8798", width=1
+        )
+        track_middle = canvas.create_rectangle(
+            19, 5, 61, 35, fill=COLORS["inactive"], outline=COLORS["inactive"]
+        )
+        track_right = canvas.create_oval(
+            46, 5, 76, 35, fill=COLORS["inactive"], outline="#7C8798", width=1
+        )
+        track_highlight = canvas.create_line(19, 8, 61, 8, fill="#E4E7EC", width=2)
+        knob_shadow = canvas.create_oval(10, 11, 34, 35, fill="#7C8798", outline="")
+        knob = canvas.create_oval(
+            7, 8, 31, 32, fill="#FFFFFF", outline="#D0D5DD", width=1
+        )
+        knob_highlight = canvas.create_arc(
+            10, 10, 28, 25, start=20, extent=140, style="arc",
+            outline="#FFFFFF", width=2,
+        )
         status_group = ttk.Frame(control, style="Card.TFrame")
         status_group.pack(side="right", fill="x", expand=True)
         state = ttk.Label(
@@ -589,7 +606,11 @@ class CaptchaLabApp:
         self.dashboard_canvases[name] = canvas
         self.dashboard_canvas_items[name] = {
             "track": (track_left, track_middle, track_right),
+            "track_shadow": (shadow_left, shadow_middle, shadow_right),
+            "track_highlight": track_highlight,
+            "knob_shadow": knob_shadow,
             "knob": knob,
+            "knob_highlight": knob_highlight,
             "state": state,
             "dot": dot,
         }
@@ -599,8 +620,8 @@ class CaptchaLabApp:
             style="MutedCard.TLabel",
             anchor="center",
             justify="center",
-            width=22,
-            wraplength=165,
+            width=21,
+            wraplength=158,
         ).pack(fill="x", pady=(4, 0))
 
     def _toggle_dashboard_upload(self):
@@ -667,16 +688,41 @@ class CaptchaLabApp:
             items = self.dashboard_canvas_items.get(name)
             if canvas is None or items is None:
                 continue
-            track_color = color if enabled is not False or name == "login" else "#D0D5DD"
+            track_color = color if enabled is not False or name == "login" else "#98A2B3"
+            shadow_color = {
+                COLORS["primary"]: "#153E68",
+                COLORS["success"]: "#0F5F31",
+                COLORS["danger"]: "#7A271A",
+                COLORS["warning"]: "#9A5B06",
+                COLORS["inactive"]: "#667085",
+            }.get(color, "#667085")
+            highlight_color = {
+                COLORS["primary"]: "#6F98C3",
+                COLORS["success"]: "#55B878",
+                COLORS["danger"]: "#E06A60",
+                COLORS["warning"]: "#F6B94A",
+                COLORS["inactive"]: "#D0D5DD",
+            }.get(color, "#D0D5DD")
             for track in items["track"]:
-                canvas.itemconfigure(track, fill=track_color)
+                canvas.itemconfigure(track, fill=track_color, outline=track_color)
+            for shadow in items["track_shadow"]:
+                canvas.itemconfigure(shadow, fill=shadow_color)
+            canvas.itemconfigure(items["track_highlight"], fill=highlight_color)
             if enabled is True:
-                knob_coords = (48, 10, 72, 34)
+                knob_coords = (50, 8, 74, 32)
+                knob_shadow_coords = (53, 11, 77, 35)
+                knob_highlight_coords = (53, 10, 71, 25)
             elif enabled is None:
-                knob_coords = (28, 10, 52, 34)
+                knob_coords = (29, 8, 53, 32)
+                knob_shadow_coords = (32, 11, 56, 35)
+                knob_highlight_coords = (32, 10, 50, 25)
             else:
-                knob_coords = (8, 10, 32, 34)
+                knob_coords = (7, 8, 31, 32)
+                knob_shadow_coords = (10, 11, 34, 35)
+                knob_highlight_coords = (10, 10, 28, 25)
             canvas.coords(items["knob"], *knob_coords)
+            canvas.coords(items["knob_shadow"], *knob_shadow_coords)
+            canvas.coords(items["knob_highlight"], *knob_highlight_coords)
             items["state"].configure(text=label, foreground=color)
             pulse = color
             if busy and (self.dashboard_animation_angle // 24) % 2:
