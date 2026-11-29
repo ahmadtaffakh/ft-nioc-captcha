@@ -2932,7 +2932,7 @@ class CaptchaLabApp:
             "مرورگر بین عملیات باز می‌ماند. با خروج کامل از برنامه، مرورگر هم بسته می‌شود. ادامه می‌دهید؟",
         ):
             return
-        self._save_all_fields()
+        self._save_preferences(announce=False)
         self.pargar_monitor.stop()
         self.pargar_executor.shutdown(wait=False, cancel_futures=True)
         self.closing = True

@@ -1304,6 +1304,21 @@ class OrganizationalUiTest(unittest.TestCase):
         style = ttk.Style(self.root)
         self.assertEqual(style.lookup("Exit.TButton", "background"), COLORS["danger"])
 
+    def test_confirmed_exit_saves_preferences_and_closes_browser(self):
+        self.app.watch_dir.set("exit-upload-folder")
+        with (
+            patch("captcha_lab.messagebox.askyesno", return_value=True),
+            patch.object(self.app.browser, "close") as close_browser,
+            patch.object(self.root, "destroy") as destroy,
+        ):
+            self.app.exit_button.invoke()
+            self.app.browser.executor.submit(lambda: None).result(timeout=5)
+            self.app._poll_results()
+
+        self.assertEqual(load_settings(self.app.base_dir).watch_dir, "exit-upload-folder")
+        close_browser.assert_called_once_with()
+        destroy.assert_called_once_with()
+
     def test_login_and_training_actions_are_grouped_in_single_rows(self):
         expected_counts = {
             self.app.data_actions: 3,
