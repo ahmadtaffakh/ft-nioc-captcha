@@ -537,4 +537,114 @@ def predict_batch(batch_dir: Path, model_dir: Path) -> dict:
         "matches": matches,
         "exact_match": matches / evaluated if evaluated else None,
         "labels_path": str(labels_path),
+        "batch_dir": str(batch_dir),
     }
+
+
+def read_batch_review_rows(
+    batch_dir: Path, expected_length: int
+) -> list[dict[str, str]]:
+    """Read validated labels and model suggestions for keyboard review."""
+    batch_dir = Path(batch_dir)
+    _, labels_path = dataset_paths(batch_dir)
+    if not labels_path.is_file():
+        raise ValueError("فایل labels.csv در پوشه Batch پیدا نشد.")
+
+    with labels_path.open("r", encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        required_fields = {"filename", "label", "prediction"}
+        if not reader.fieldnames or not required_fields.issubset(reader.fieldnames):
+            raise ValueError(
+                "برای بازبینی، فایل Batch باید ستون‌های filename، label و prediction داشته باشد."
+            )
+        source_rows = list(reader)
+
+    if not source_rows:
+        raise ValueError("Batch هیچ نمونه‌ای ندارد.")
+
+    review_rows = []
+    resolved_batch = batch_dir.resolve()
+    for row_number, row in enumerate(source_rows, start=2):
+        filename = (row.get("filename") or "").strip()
+        image_path = (batch_dir / filename).resolve()
+        try:
+            image_path.relative_to(resolved_batch)
+        except ValueError as error:
+            raise ValueError(f"مسیر تصویر ردیف {row_number} نامعتبر است.") from error
+        if not filename or not image_path.is_file():
+            raise ValueError(f"تصویر ردیف {row_number} پیدا نشد: {filename}")
+
+        try:
+            prediction = normalize_digits(row.get("prediction") or "")
+        except ValueError as error:
+            raise ValueError(f"پیشنهاد مدل در ردیف {row_number} معتبر نیست.") from error
+        if len(prediction) != expected_length:
+            raise ValueError(
+                f"طول پیشنهاد مدل در ردیف {row_number} باید دقیقاً {expected_length} رقم باشد."
+            )
+
+        label = (row.get("label") or "").strip()
+        if label:
+            try:
+                label = normalize_digits(label)
+            except ValueError as error:
+                raise ValueError(f"برچسب ردیف {row_number} معتبر نیست.") from error
+            if len(label) != expected_length:
+                raise ValueError(
+                    f"طول برچسب ردیف {row_number} باید دقیقاً {expected_length} رقم باشد."
+                )
+
+        review_rows.append(
+            {
+                "filename": filename,
+                "image_path": str(image_path),
+                "label": label,
+                "prediction": prediction,
+            }
+        )
+    return review_rows
+
+
+def save_batch_review_label(
+    batch_dir: Path, filename: str, label: str, expected_length: int
+) -> str:
+    """Atomically save one human-confirmed batch label and preserve other columns."""
+    normalized = normalize_digits(label)
+    if len(normalized) != expected_length:
+        raise ValueError(f"طول برچسب باید دقیقاً {expected_length} رقم باشد.")
+
+    batch_dir = Path(batch_dir)
+    _, labels_path = dataset_paths(batch_dir)
+    if not labels_path.is_file():
+        raise ValueError("فایل labels.csv در پوشه Batch پیدا نشد.")
+
+    with labels_path.open("r", encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        if not reader.fieldnames or not {"filename", "label"}.issubset(
+            reader.fieldnames
+        ):
+            raise ValueError("فایل Batch باید ستون‌های filename و label داشته باشد.")
+        fieldnames = list(reader.fieldnames)
+        rows = [
+            {field: row.get(field, "") for field in fieldnames}
+            for row in reader
+        ]
+
+    matching_rows = [
+        row for row in rows if (row.get("filename") or "").strip() == filename
+    ]
+    if len(matching_rows) != 1:
+        raise ValueError("تصویر انتخاب‌شده در labels.csv یکتا نیست.")
+    matching_rows[0]["label"] = normalized
+
+    temporary_labels = labels_path.with_suffix(".tmp")
+    try:
+        with temporary_labels.open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+        os.replace(temporary_labels, labels_path)
+    except Exception:
+        temporary_labels.unlink(missing_ok=True)
+        raise
+    return normalized

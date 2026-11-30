@@ -15,7 +15,9 @@ from captcha_training import (
     import_labeled_batch,
     normalize_digits,
     predict_batch,
+    read_batch_review_rows,
     read_labels,
+    save_batch_review_label,
     save_unlabeled_batch_sample,
     save_labeled_sample,
     validate_dataset,
@@ -293,6 +295,95 @@ class DatasetTest(unittest.TestCase):
 
             self.assertEqual(labels_path.read_bytes(), original)
             self.assertFalse(labels_path.with_suffix(".tmp").exists())
+
+    def test_reads_predictions_for_review_and_normalizes_existing_label(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            batch_dir = Path(temporary) / "batch"
+            image_path = save_unlabeled_batch_sample(batch_dir, b"image", 1)
+            labels_path = batch_dir / "labels.csv"
+            with labels_path.open("w", encoding="utf-8-sig", newline="") as stream:
+                writer = csv.DictWriter(
+                    stream, fieldnames=["filename", "label", "prediction"]
+                )
+                writer.writeheader()
+                writer.writerow(
+                    {
+                        "filename": "images/captcha-000001.png",
+                        "label": "۱۲۳۴۵",
+                        "prediction": "12346",
+                    }
+                )
+
+            rows = read_batch_review_rows(batch_dir, 5)
+
+            self.assertEqual(
+                rows,
+                [
+                    {
+                        "filename": "images/captcha-000001.png",
+                        "image_path": str(image_path.resolve()),
+                        "label": "12345",
+                        "prediction": "12346",
+                    }
+                ],
+            )
+
+    def test_saves_one_reviewed_label_without_changing_other_columns(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            batch_dir = Path(temporary) / "batch"
+            save_unlabeled_batch_sample(batch_dir, b"first", 1)
+            save_unlabeled_batch_sample(batch_dir, b"second", 2)
+            labels_path = batch_dir / "labels.csv"
+            with labels_path.open("w", encoding="utf-8-sig", newline="") as stream:
+                writer = csv.DictWriter(
+                    stream,
+                    fieldnames=["filename", "label", "prediction", "note"],
+                )
+                writer.writeheader()
+                writer.writerow(
+                    {
+                        "filename": "images/captcha-000001.png",
+                        "label": "",
+                        "prediction": "12345",
+                        "note": "keep",
+                    }
+                )
+                writer.writerow(
+                    {
+                        "filename": "images/captcha-000002.png",
+                        "label": "",
+                        "prediction": "67890",
+                        "note": "also keep",
+                    }
+                )
+
+            result = save_batch_review_label(
+                batch_dir, "images/captcha-000001.png", "۱۲۳۴۵", 5
+            )
+
+            self.assertEqual(result, "12345")
+            with labels_path.open("r", encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(rows[0]["label"], "12345")
+            self.assertEqual(rows[0]["prediction"], "12345")
+            self.assertEqual(rows[0]["note"], "keep")
+            self.assertEqual(rows[1]["label"], "")
+            self.assertEqual(rows[1]["note"], "also keep")
+            self.assertFalse(labels_path.with_suffix(".tmp").exists())
+
+    def test_invalid_review_label_preserves_batch_csv(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            batch_dir = Path(temporary) / "batch"
+            save_unlabeled_batch_sample(batch_dir, b"image", 1)
+            labels_path = batch_dir / "labels.csv"
+            original = labels_path.read_bytes()
+
+            with self.assertRaisesRegex(ValueError, "دقیقاً 5 رقم"):
+                save_batch_review_label(
+                    batch_dir, "images/captcha-000001.png", "1234", 5
+                )
+
+            self.assertEqual(labels_path.read_bytes(), original)
 
 
 if __name__ == "__main__":
