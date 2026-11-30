@@ -223,6 +223,57 @@ class BatchCaptureTest(unittest.TestCase):
         app.status.set.assert_called_once_with(message)
         app._log.assert_called_once_with("success", message)
 
+    def test_prepared_batch_predictions_open_keyboard_review(self):
+        app = CaptchaLabApp.__new__(CaptchaLabApp)
+        app.results = queue.Queue()
+        app.results.put(
+            RuntimeResult(
+                "prepare_batch_review",
+                "prepare_batch_review",
+                True,
+                {"count": 3, "batch_dir": "batch"},
+            )
+        )
+        app.callbacks = {}
+        app.upload_task_id = None
+        app.download_task_id = None
+        app.status = Mock()
+        app._log = Mock()
+        app._open_batch_review = Mock()
+        app.root = Mock()
+
+        app._poll_results()
+
+        message = "پیشنهاد مدل برای 3 تصویر آماده شد؛ بازبینی را با Enter ادامه دهید."
+        app.status.set.assert_called_once_with(message)
+        app._log.assert_called_once_with("success", message)
+        app._open_batch_review.assert_called_once_with(Path("batch"))
+
+    def test_confirmed_review_label_is_saved_before_showing_next_image(self):
+        app = CaptchaLabApp.__new__(CaptchaLabApp)
+        app.batch_review_rows = [
+            {"filename": "images/one.png", "label": "", "prediction": "12345"},
+            {"filename": "images/two.png", "label": "", "prediction": "67890"},
+        ]
+        app.batch_review_index = 0
+        app.batch_review_dir = Path("batch")
+        app.batch_review_label = Mock(**{"get.return_value": "۱۲۳۴۵"})
+        app.sequence_length = Mock(**{"get.return_value": 5})
+        app._show_batch_review_row = Mock()
+
+        with patch(
+            "captcha_lab.save_batch_review_label", return_value="12345"
+        ) as save:
+            result = app._save_batch_review_and_advance()
+
+        save.assert_called_once_with(
+            Path("batch"), "images/one.png", "۱۲۳۴۵", 5
+        )
+        self.assertEqual(app.batch_review_rows[0]["label"], "12345")
+        self.assertEqual(app.batch_review_index, 1)
+        app._show_batch_review_row.assert_called_once_with()
+        self.assertEqual(result, "break")
+
     def test_failed_ft_login_does_not_block_or_stop_pargar_monitor(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
         app.results = queue.Queue()
@@ -1451,22 +1502,25 @@ class OrganizationalUiTest(unittest.TestCase):
         close_browser.assert_called_once_with()
         destroy.assert_called_once_with()
 
-    def test_login_and_training_actions_are_grouped_in_single_rows(self):
-        expected_counts = {
-            self.app.data_actions: 3,
-            self.app.training_actions: 2,
-            self.app.login_actions: 2,
-            self.app.login_settings_actions: 3,
+    def test_login_and_training_actions_are_grouped_in_topic_rows(self):
+        expected_rows = {
+            self.app.data_actions: {0: 3, 1: 1},
+            self.app.training_actions: {0: 2},
+            self.app.login_actions: {0: 2},
+            self.app.login_settings_actions: {0: 3},
         }
-        for frame, expected_count in expected_counts.items():
+        for frame, expected in expected_rows.items():
             with self.subTest(frame=str(frame)):
                 buttons = [
                     child
                     for child in frame.winfo_children()
                     if isinstance(child, ttk.Button)
                 ]
-                self.assertEqual(len(buttons), expected_count)
-                self.assertEqual({button.grid_info()["row"] for button in buttons}, {0})
+                actual = {}
+                for button in buttons:
+                    row = button.grid_info()["row"]
+                    actual[row] = actual.get(row, 0) + 1
+                self.assertEqual(actual, expected)
 
     def test_transfer_monitors_have_matching_start_stop_controls(self):
         for transfer in ("upload", "download", "pargar"):

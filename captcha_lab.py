@@ -23,7 +23,9 @@ from captcha_training import (
     load_model,
     predict_batch,
     predict_image,
+    read_batch_review_rows,
     read_labels,
+    save_batch_review_label,
     save_labeled_sample,
     train_model,
 )
@@ -1127,6 +1129,13 @@ class CaptchaLabApp:
             self._predict_batch,
             "پیش‌بینی مدل را در ستون سوم labels.csv می‌نویسد و نرخ تطبیق را گزارش می‌کند.",
         ).grid(row=0, column=2, padx=5, sticky="ew")
+        self._button(
+            self.data_actions,
+            "برچسب‌گذاری هوشمند و بازبینی",
+            self._review_batch,
+            "پیشنهاد مدل را نمایش می‌دهد؛ Enter برچسب را ذخیره و تصویر بعدی را باز می‌کند.",
+            "Primary.TButton",
+        ).grid(row=1, column=0, columnspan=3, padx=5, pady=(8, 0), sticky="ew")
         for column in range(3):
             self.data_actions.columnconfigure(column, weight=1, uniform="data_actions")
         labeling.columnconfigure(1, weight=1)
@@ -3023,6 +3032,176 @@ class CaptchaLabApp:
         self._mark_task_started("predict_batch")
         threading.Thread(target=work, daemon=True).start()
 
+    def _review_batch(self):
+        selected = filedialog.askdirectory(
+            title="پوشه Batch برای برچسب‌گذاری را انتخاب کنید",
+            initialdir=str(self.batch_root),
+        )
+        if not selected:
+            return
+
+        def work():
+            try:
+                result = predict_batch(Path(selected), self.model_dir)
+                self.results.put(
+                    RuntimeResult(
+                        "prepare_batch_review", "prepare_batch_review", True, result
+                    )
+                )
+            except Exception as error:
+                self.results.put(
+                    RuntimeResult(
+                        "prepare_batch_review",
+                        "prepare_batch_review",
+                        False,
+                        str(error),
+                    )
+                )
+
+        self.status.set("در حال آماده‌سازی پیشنهادهای مدل برای بازبینی...")
+        self._mark_task_started("prepare_batch_review")
+        threading.Thread(target=work, daemon=True).start()
+
+    def _open_batch_review(self, batch_dir: Path):
+        try:
+            sequence_length = self.sequence_length.get()
+            rows = read_batch_review_rows(batch_dir, sequence_length)
+        except Exception as error:
+            messagebox.showerror("خطا", str(error))
+            return
+
+        previous_window = getattr(self, "batch_review_window", None)
+        if previous_window is not None and previous_window.winfo_exists():
+            previous_window.destroy()
+
+        self.batch_review_dir = Path(batch_dir)
+        self.batch_review_rows = rows
+        self.batch_review_index = next(
+            (index for index, row in enumerate(rows) if not row["label"]), 0
+        )
+        self.batch_review_label = tk.StringVar()
+        self.batch_review_progress = tk.StringVar()
+
+        window = tk.Toplevel(self.root)
+        self.batch_review_window = window
+        window.title("بازبینی سریع برچسب‌های CAPTCHA")
+        window.geometry("720x380")
+        window.minsize(620, 340)
+        window.transient(self.root)
+        window.protocol("WM_DELETE_WINDOW", self._close_batch_review)
+
+        container = ttk.Frame(window, padding=18)
+        container.pack(fill="both", expand=True)
+        ttk.Label(
+            container,
+            textvariable=self.batch_review_progress,
+            anchor="e",
+        ).pack(fill="x", pady=(0, 10))
+        self.batch_review_image = ttk.Label(
+            container,
+            text="در حال نمایش تصویر...",
+            anchor="center",
+        )
+        self.batch_review_image.pack(fill="both", expand=True, pady=(0, 12))
+
+        ttk.Label(
+            container,
+            text="برچسب صحیح (پیشنهاد مدل از قبل درج شده است)",
+            anchor="e",
+        ).pack(fill="x")
+        self.batch_review_entry = ttk.Entry(
+            container,
+            textvariable=self.batch_review_label,
+            justify="center",
+            font=("Segoe UI", 18, "bold"),
+        )
+        self.batch_review_entry.pack(fill="x", pady=(6, 12))
+        self.batch_review_entry.bind(
+            "<Return>", self._save_batch_review_and_advance
+        )
+        self.batch_review_entry.bind(
+            "<KP_Enter>", self._save_batch_review_and_advance
+        )
+
+        actions = ttk.Frame(container)
+        actions.pack(fill="x")
+        ttk.Button(
+            actions,
+            text="قبلی",
+            command=self._show_previous_batch_review,
+        ).pack(side="right", expand=True, fill="x", padx=(0, 4))
+        ttk.Button(
+            actions,
+            text="تأیید و بعدی (Enter)",
+            command=self._save_batch_review_and_advance,
+            style="Primary.TButton",
+        ).pack(side="right", expand=True, fill="x", padx=4)
+        ttk.Button(
+            actions,
+            text="بستن",
+            command=self._close_batch_review,
+        ).pack(side="right", expand=True, fill="x", padx=(4, 0))
+        self._show_batch_review_row()
+
+    def _show_batch_review_row(self):
+        from PIL import Image, ImageTk
+
+        row = self.batch_review_rows[self.batch_review_index]
+        with Image.open(row["image_path"]) as image:
+            preview = image.convert("RGB")
+            preview.thumbnail((640, 170), Image.Resampling.LANCZOS)
+            self.batch_review_image_reference = ImageTk.PhotoImage(preview)
+        self.batch_review_image.configure(
+            image=self.batch_review_image_reference,
+            text="",
+        )
+        self.batch_review_label.set(row["label"] or row["prediction"])
+        confirmed = sum(bool(item["label"]) for item in self.batch_review_rows)
+        self.batch_review_progress.set(
+            f"تصویر {self.batch_review_index + 1} از {len(self.batch_review_rows)} — "
+            f"ذخیره‌شده: {confirmed} — {Path(row['filename']).name}"
+        )
+        self.batch_review_entry.focus_set()
+        self.batch_review_entry.selection_range(0, tk.END)
+
+    def _save_batch_review_and_advance(self, _event=None):
+        row = self.batch_review_rows[self.batch_review_index]
+        try:
+            normalized = save_batch_review_label(
+                self.batch_review_dir,
+                row["filename"],
+                self.batch_review_label.get(),
+                self.sequence_length.get(),
+            )
+        except Exception as error:
+            messagebox.showerror("برچسب نامعتبر", str(error))
+            return "break"
+
+        row["label"] = normalized
+        if self.batch_review_index + 1 >= len(self.batch_review_rows):
+            messagebox.showinfo(
+                "بازبینی کامل شد",
+                "همه تصاویر این Batch بازبینی و در labels.csv ذخیره شدند.",
+            )
+            self._close_batch_review()
+            return "break"
+
+        self.batch_review_index += 1
+        self._show_batch_review_row()
+        return "break"
+
+    def _show_previous_batch_review(self):
+        if self.batch_review_index > 0:
+            self.batch_review_index -= 1
+            self._show_batch_review_row()
+
+    def _close_batch_review(self):
+        window = getattr(self, "batch_review_window", None)
+        if window is not None and window.winfo_exists():
+            window.destroy()
+        self.batch_review_window = None
+        self.batch_review_image_reference = None
+
     def _login(self):
         if any(task.startswith("login-") for task in self.active_tasks):
             return
@@ -3220,6 +3399,14 @@ class CaptchaLabApp:
                 )
                 self.status.set(message)
                 self._log("success", message)
+            elif operation == "prepare_batch_review":
+                message = (
+                    f"پیشنهاد مدل برای {payload['count']} تصویر آماده شد؛ "
+                    "بازبینی را با Enter ادامه دهید."
+                )
+                self.status.set(message)
+                self._log("success", message)
+                self._open_batch_review(Path(payload["batch_dir"]))
             elif operation == "upload_history":
                 pass
             elif operation == "pargar_history":
