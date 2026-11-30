@@ -10,7 +10,13 @@ from unittest.mock import Mock, call, patch
 import tkinter as tk
 from tkinter import ttk
 
-from captcha_lab import AUTO_SAVE_DELAY_MS, COLORS, CaptchaLabApp
+from captcha_lab import (
+    AUTO_SAVE_DELAY_MS,
+    COLORS,
+    CaptchaLabApp,
+    _format_file_size,
+    _gregorian_to_jalali,
+)
 from ft_auto_uploader import (
     fingerprint,
     open_state,
@@ -75,6 +81,24 @@ class CaptchaCaptureTest(unittest.TestCase):
 
 
 class BatchCaptureTest(unittest.TestCase):
+    def test_formats_activity_file_sizes_compactly(self):
+        self.assertEqual(_format_file_size(None), "—")
+        self.assertEqual(_format_file_size(0), "0 B")
+        self.assertEqual(_format_file_size(2048), "2.0 KB")
+        self.assertEqual(_format_file_size(3 * 1024 * 1024), "3.0 MB")
+
+    def test_converts_visible_dates_to_jalali_at_nowruz_boundary(self):
+        self.assertEqual(_gregorian_to_jalali(2026, 3, 20), (1404, 12, 29))
+        self.assertEqual(_gregorian_to_jalali(2026, 3, 21), (1405, 1, 1))
+        self.assertEqual(_gregorian_to_jalali(2026, 12, 1), (1405, 9, 10))
+
+    def test_runtime_activity_keeps_optional_file_size_backward_compatible(self):
+        legacy = RuntimeActivity("upload", "old.pdf", "موفق", "ثبت شد")
+        sized = RuntimeActivity("download", "new.pdf", "موفق", "ذخیره شد", 2048)
+
+        self.assertIsNone(legacy.size_bytes)
+        self.assertEqual(sized.size_bytes, 2048)
+
     def test_pargar_test_send_uses_visible_subject_and_body_fields(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
         app.pargar_monitor = Mock()
@@ -1353,10 +1377,10 @@ class OrganizationalUiTest(unittest.TestCase):
 
     def test_dashboard_lists_structured_file_and_pargar_activity(self):
         self.app.results.put(RuntimeActivity(
-            "upload", "report.pdf", "موفق", "ارسال تأیید و فایل بایگانی شد"
+            "upload", "report.pdf", "موفق", "ارسال تأیید و فایل بایگانی شد", 2048
         ))
         self.app.results.put(RuntimeActivity(
-            "download", "response.zip", "موفق", "فایل در پوشه مقصد ذخیره شد"
+            "download", "response.zip", "موفق", "فایل در پوشه مقصد ذخیره شد", 4096
         ))
         self.app._poll_results()
 
@@ -1364,7 +1388,25 @@ class OrganizationalUiTest(unittest.TestCase):
         values = [self.app.dashboard_activity_tree.item(row, "values") for row in rows]
         self.assertEqual(values[0][1:4], ("دانلود", "response.zip", "موفق"))
         self.assertEqual(values[1][1:4], ("آپلود", "report.pdf", "موفق"))
+        self.assertEqual(values[0][4], "4.0 KB")
+        self.assertEqual(values[0][6], "↓")
+        self.assertEqual(values[1][6], "↑")
+        self.assertEqual(
+            self.app.dashboard_activity_tree.item(rows[0], "tags"), ("success",)
+        )
         self.assertIn("response.zip", self.app.dashboard_download_last.get())
+
+    def test_dashboard_has_upload_and_download_folder_shortcuts(self):
+        self.assertEqual(
+            self.app.dashboard_open_upload_button.cget("text"),
+            "بازکردن پوشه آپلود",
+        )
+        self.assertEqual(
+            self.app.dashboard_open_download_button.cget("text"),
+            "بازکردن پوشه دانلود",
+        )
+        self.assertTrue(self.app.dashboard_open_upload_button._tooltip_text)
+        self.assertTrue(self.app.dashboard_open_download_button._tooltip_text)
 
     def test_dashboard_activity_keeps_only_fifty_latest_rows(self):
         for index in range(55):
@@ -1638,6 +1680,7 @@ class OrganizationalUiTest(unittest.TestCase):
         row = self.app.dashboard_activity_tree.get_children()[0]
         values = self.app.dashboard_activity_tree.item(row, "values")
         self.assertEqual(values[1:4], ("پرگار", "notice.zip", "ارسال شد"))
+        self.assertEqual(values[6], "✉")
 
         scheduled["callback"]()
         self.assertIsNone(self.app.pargar_notification)

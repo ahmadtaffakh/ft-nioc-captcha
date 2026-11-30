@@ -134,6 +134,69 @@ def _existing_directory(value: str) -> Path | None:
         return None
 
 
+def _file_size(path) -> int | None:
+    try:
+        return Path(path).stat().st_size
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def _format_file_size(size_bytes: int | None) -> str:
+    if size_bytes is None or size_bytes < 0:
+        return "—"
+    size = float(size_bytes)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{int(size)} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return "—"
+
+
+def _gregorian_to_jalali(year: int, month: int, day: int) -> tuple[int, int, int]:
+    month_days = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    if year > 1600:
+        jalali_year = 979
+        year -= 1600
+    else:
+        jalali_year = 0
+        year -= 621
+    adjusted_year = year + 1 if month > 2 else year
+    days = (
+        365 * year
+        + (adjusted_year + 3) // 4
+        - (adjusted_year + 99) // 100
+        + (adjusted_year + 399) // 400
+        - 80
+        + day
+        + month_days[month - 1]
+    )
+    jalali_year += 33 * (days // 12053)
+    days %= 12053
+    jalali_year += 4 * (days // 1461)
+    days %= 1461
+    if days > 365:
+        jalali_year += (days - 1) // 365
+        days = (days - 1) % 365
+    if days < 186:
+        jalali_month = 1 + days // 31
+        jalali_day = 1 + days % 31
+    else:
+        jalali_month = 7 + (days - 186) // 30
+        jalali_day = 1 + (days - 186) % 30
+    return jalali_year, jalali_month, jalali_day
+
+
+def _format_jalali_timestamp(timestamp: float | None = None) -> str:
+    local = time.localtime(timestamp)
+    year, month, day = _gregorian_to_jalali(
+        local.tm_year, local.tm_mon, local.tm_mday
+    )
+    return (
+        f"{year:04d}/{month:02d}/{day:02d} "
+        f"{local.tm_hour:02d}:{local.tm_min:02d}:{local.tm_sec:02d}"
+    )
+
+
 def add_tooltip(widget, text: str, delay_ms: int = 500) -> None:
     """Attach a keyboard- and mouse-accessible tooltip to one Tk widget."""
     tooltip = None
@@ -222,7 +285,11 @@ class CaptchaLabApp:
                     "pargar-notification",
                     "pargar_sent",
                     True,
-                    {"filename": Path(path).name, "mail_id": str(mail_id)},
+                    {
+                        "filename": Path(path).name,
+                        "mail_id": str(mail_id),
+                        "size_bytes": _file_size(path),
+                    },
                 )
             ),
         )
@@ -520,9 +587,27 @@ class CaptchaLabApp:
             padding=(10, 7),
         )
         activity.pack(fill="both", pady=(6, 0))
+        activity_actions = ttk.Frame(activity, style="Card.TFrame")
+        activity_actions.pack(fill="x", pady=(0, 7))
+        self.dashboard_open_upload_button = self._button(
+            activity_actions,
+            "بازکردن پوشه آپلود",
+            self._open_upload_folder,
+            "پوشه فعلی ورودی آپلود را در File Explorer باز می‌کند.",
+        )
+        self.dashboard_open_upload_button.pack(side="right", padx=(0, 5))
+        self.dashboard_open_download_button = self._button(
+            activity_actions,
+            "بازکردن پوشه دانلود",
+            self._open_download_folder,
+            "پوشه فعلی مقصد دانلود را در File Explorer باز می‌کند.",
+        )
+        self.dashboard_open_download_button.pack(side="right", padx=5)
         self.dashboard_activity_tree = ttk.Treeview(
             activity,
-            columns=("time", "service", "name", "result", "detail"),
+            columns=(
+                "time", "service", "name", "result", "size", "detail", "action"
+            ),
             show="headings",
             height=6,
             selectmode="browse",
@@ -532,14 +617,26 @@ class CaptchaLabApp:
         )
         self.dashboard_activity_tree.configure(yscrollcommand=activity_scrollbar.set)
         for column, title, width, anchor in (
-            ("time", "زمان", 75, "center"),
-            ("service", "بخش", 75, "center"),
-            ("name", "نام فایل/پیام", 210, "e"),
-            ("result", "نتیجه", 105, "center"),
-            ("detail", "توضیح", 330, "e"),
+            ("time", "زمان", 125, "center"),
+            ("service", "بخش", 65, "center"),
+            ("name", "نام فایل/پیام", 175, "e"),
+            ("result", "نتیجه", 95, "center"),
+            ("size", "حجم", 75, "center"),
+            ("detail", "توضیح", 260, "e"),
+            ("action", "عملیات", 55, "center"),
         ):
             self.dashboard_activity_tree.heading(column, text=title)
             self.dashboard_activity_tree.column(column, width=width, anchor=anchor)
+        for tag, background, foreground in (
+            ("success", "#E8F7EE", "#126B3A"),
+            ("error", "#FDECEC", "#9B1C1C"),
+            ("warning", "#FFF4D6", "#8A4B08"),
+            ("neutral", "#EEF2F6", "#475467"),
+            ("active", "#E8F1FB", "#1F4F82"),
+        ):
+            self.dashboard_activity_tree.tag_configure(
+                tag, background=background, foreground=foreground
+            )
         activity_scrollbar.pack(side="left", fill="y")
         self.dashboard_activity_tree.pack(side="right", fill="both", expand=True)
 
@@ -761,7 +858,7 @@ class CaptchaLabApp:
 
     @staticmethod
     def _dashboard_message(message):
-        return f"{time.strftime('%H:%M:%S')} — {message}"
+        return f"{_format_jalali_timestamp()} — {message}"
 
     def _set_dashboard_last(self, service, message):
         variable = getattr(self, f"dashboard_{service}_last", None)
@@ -775,18 +872,40 @@ class CaptchaLabApp:
         if message:
             self._set_dashboard_last("login", message)
 
-    def _add_dashboard_activity(self, service, name, result, detail):
+    def _add_dashboard_activity(
+        self, service, name, result, detail, size_bytes=None
+    ):
         tree = getattr(self, "dashboard_activity_tree", None)
         if tree is None:
             return
-        service_label = {
-            "upload": "آپلود",
-            "download": "دانلود",
-            "pargar": "پرگار",
-        }.get(service, service)
+        service_label, action = {
+            "upload": ("آپلود", "↑"),
+            "download": ("دانلود", "↓"),
+            "pargar": ("پرگار", "✉"),
+            "exchange": ("تبادل", "↔"),
+        }.get(service, (service, "↔"))
+        if result in {"موفق", "ارسال شد"}:
+            tag = "success"
+        elif result in {"خطا", "رد شد", "ردشده", "ناموفق"}:
+            tag = "error"
+        elif result in {"نامشخص", "نیازمند بررسی", "منتظر"}:
+            tag = "warning"
+        elif result in {"تکراری", "نادیده گرفته شد"}:
+            tag = "neutral"
+        else:
+            tag = "active"
         tree.insert(
             "", 0,
-            values=(time.strftime("%H:%M:%S"), service_label, name, result, detail),
+            values=(
+                _format_jalali_timestamp(),
+                service_label,
+                name,
+                result,
+                _format_file_size(size_bytes),
+                detail,
+                action,
+            ),
+            tags=(tag,),
         )
         rows = tree.get_children()
         for row in rows[50:]:
@@ -1614,6 +1733,7 @@ class CaptchaLabApp:
         if not selected:
             return
         path = Path(selected)
+        self.pargar_test_size_bytes = _file_size(path)
         recipients = ", ".join(str(item.get("text") or item.get("Name") or item.get("id"))
                                for item in receivers)
         if not messagebox.askyesno(
@@ -1635,7 +1755,8 @@ class CaptchaLabApp:
         message = f"پیام آزمایشی پرگار ارسال شد. شناسه پیام {mail_id}"
         self._add_dashboard_activity(
             "pargar", getattr(self, "pargar_test_filename", "ارسال آزمایشی"),
-            "ارسال شد", f"شناسه پیام: {mail_id}"
+            "ارسال شد", f"شناسه پیام: {mail_id}",
+            getattr(self, "pargar_test_size_bytes", None),
         )
         self._set_dashboard_last("pargar", message)
         self._log_pargar("success", message)
@@ -1645,6 +1766,7 @@ class CaptchaLabApp:
         self._add_dashboard_activity(
             "pargar", payload["filename"], "ارسال شد",
             f"شناسه پیام: {payload['mail_id']}",
+            payload.get("size_bytes"),
         )
         self._set_dashboard_last(
             "pargar", f"ارسال {payload['filename']} با شناسه {payload['mail_id']}"
@@ -1855,7 +1977,7 @@ class CaptchaLabApp:
         for item in self.pargar_history_tree.get_children():
             self.pargar_history_tree.delete(item)
         for notice_id, source_path, status, mail_id, detail, updated_at in records:
-            changed_at = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(updated_at))
+            changed_at = _format_jalali_timestamp(updated_at)
             self.pargar_history_tree.insert(
                 "", "end", values=(
                     changed_at,
@@ -2003,9 +2125,7 @@ class CaptchaLabApp:
         if not records:
             self._log("info", "هنوز سابقه‌ای ثبت نشده است.")
         for source_path, status, updated_at in records:
-            changed_at = time.strftime(
-                "%Y-%m-%d %H:%M:%S", time.localtime(updated_at)
-            )
+            changed_at = _format_jalali_timestamp(updated_at)
             self._log(
                 "success" if status == "queued" else "warning",
                 f"{changed_at} | {labels.get(status, status)} | {source_path}",
@@ -3284,7 +3404,11 @@ class CaptchaLabApp:
                 break
             if isinstance(result, RuntimeActivity):
                 self._add_dashboard_activity(
-                    result.service, result.name, result.result, result.detail
+                    result.service,
+                    result.name,
+                    result.result,
+                    result.detail,
+                    result.size_bytes,
                 )
                 self._set_dashboard_last(
                     result.service, f"{result.name}: {result.result} — {result.detail}"
