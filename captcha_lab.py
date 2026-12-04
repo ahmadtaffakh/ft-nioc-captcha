@@ -355,6 +355,7 @@ class CaptchaLabApp:
         self.pargar_message_template = tk.StringVar(value=settings.pargar_message_template or DEFAULT_MESSAGE)
         self.pargar_test_subject = tk.StringVar(value="ارسال آزمایشی پرگار")
         self.pargar_poll_seconds = tk.IntVar(value=settings.pargar_poll_seconds)
+        self.pargar_message_max_pages = tk.IntVar(value=settings.pargar_message_max_pages)
         self.pargar_sender_json = tk.StringVar(value=settings.pargar_sender_json)
         self.pargar_recipients_json = tk.StringVar(value=settings.pargar_recipients_json)
         self.pargar_process_existing = tk.BooleanVar(value=settings.pargar_process_existing)
@@ -1537,6 +1538,15 @@ class CaptchaLabApp:
             command=self._toggle_pargar_monitor,
         )
         pargar_auto_check.grid(row=2, column=0, sticky="e", padx=5, pady=4)
+        ttk.Label(paths, text="سقف متن (صفحه):").grid(row=2, column=2, sticky="e", padx=5)
+        message_page_limit = ttk.Spinbox(
+            paths, from_=1, to=100, textvariable=self.pargar_message_max_pages, width=8
+        )
+        message_page_limit.grid(row=2, column=1, sticky="e", padx=5, pady=4)
+        add_tooltip(
+            message_page_limit,
+            "هر صفحه معادل ۲۰۰۰ نویسه است؛ متن بلندتر ارسال یا کوتاه نمی‌شود.",
+        )
         add_tooltip(
             pargar_auto_check,
             "با فعال‌کردن، پایش پرگار شروع می‌شود؛ این انتخاب برای شروع خودکار برنامه ذخیره نمی‌شود.",
@@ -1721,7 +1731,10 @@ class CaptchaLabApp:
             if not sender or not receivers:
                 raise ValueError("یک فرستنده و حداقل یک گیرنده انتخاب کنید.")
             client = self._pargar_client()
-        except (ValueError, PargarError) as error:
+            max_message_pages = self.pargar_message_max_pages.get()
+            if not 1 <= max_message_pages <= 100:
+                raise ValueError("سقف متن پیام پرگار باید بین ۱ تا ۱۰۰ صفحه باشد.")
+        except (tk.TclError, ValueError, PargarError) as error:
             messagebox.showerror(title, str(error))
             return
         subject = self.pargar_test_subject.get().strip()
@@ -1748,6 +1761,7 @@ class CaptchaLabApp:
         self._submit_pargar(
             "pargar_test_send", self.pargar_monitor.send_test_zip,
             path, client, sender, receivers, body, subject, body,
+            max_message_pages,
             success=self._show_pargar_test_sent,
         )
 
@@ -1879,6 +1893,7 @@ class CaptchaLabApp:
                 folder=Path(settings.pargar_watch_dir), client=client, sender=sender,
                 receivers=receivers, template=settings.pargar_message_template,
                 interval=settings.pargar_poll_seconds, process_existing=settings.pargar_process_existing,
+                max_message_pages=settings.pargar_message_max_pages,
             )
         except (OSError, RuntimeError, ValueError) as error:
             messagebox.showerror("شروع پایش پرگار", str(error))
@@ -2879,6 +2894,7 @@ class CaptchaLabApp:
                 pargar_watch_dir=self.pargar_watch_dir.get().strip(),
                 pargar_message_template=self.pargar_message_template.get(),
                 pargar_poll_seconds=self.pargar_poll_seconds.get(),
+                pargar_message_max_pages=self.pargar_message_max_pages.get(),
                 pargar_sender_json=self.pargar_sender_json.get(),
                 pargar_recipients_json=self.pargar_recipients_json.get(),
                 pargar_process_existing=self.pargar_process_existing.get(),

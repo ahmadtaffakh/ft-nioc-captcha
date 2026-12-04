@@ -42,6 +42,7 @@ class AppSettings:
     pargar_watch_dir: str = ""
     pargar_message_template: str = "فایل «{filename}» جهت بررسی ارسال می‌شود."
     pargar_poll_seconds: int = 10
+    pargar_message_max_pages: int = 3
     pargar_sender_json: str = ""
     pargar_recipients_json: str = "[]"
     pargar_process_existing: bool = False
@@ -82,6 +83,12 @@ class AppSettings:
 
         if not 5 <= self.pargar_poll_seconds <= 3600:
             raise ValueError("فاصله پایش پوشه باید بین ۵ تا ۳۶۰۰ ثانیه باشد.")
+        if (
+            isinstance(self.pargar_message_max_pages, bool)
+            or not isinstance(self.pargar_message_max_pages, int)
+            or not 1 <= self.pargar_message_max_pages <= 100
+        ):
+            raise ValueError("سقف متن پیام پرگار باید بین ۱ تا ۱۰۰ صفحه باشد.")
         if not isinstance(self.pargar_process_existing, bool):
             raise ValueError("گزینه فایل‌های موجود پرگار معتبر نیست.")
         if "{filename}" not in self.pargar_message_template:

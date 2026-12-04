@@ -8,8 +8,6 @@ from unittest.mock import Mock, patch
 
 from ft_pargar import (
     AmbiguousSendError,
-    CMF_TRUNCATION_MARKER,
-    MAX_PARGAR_BODY_CHARS,
     PargarClient,
     PargarError,
     PargarFolderMonitor,
@@ -128,66 +126,81 @@ class PargarCmfTest(unittest.TestCase):
 
     def test_prepares_valid_pargar_delivery_from_cmf(self):
         with tempfile.TemporaryDirectory() as directory:
-            package = self._write_pair(directory)
+            subject = "موضوع فارسی آماده ابلاغیار"
+            body = "تاریخ ثبت: ۱۴۰۵/۰۹/۰۱\n\nمتن ابلاغیه:\nخط اول\n  خط دوم"
+            package = self._write_pair(
+                directory,
+                consumers__pargar={
+                    "attachment": "notice.zip", "subject": subject, "body": body,
+                },
+            )
             delivery = _prepare_pargar_candidate(package)
             expected_digest = hashlib.sha256(package.read_bytes()).hexdigest()
-            expected_body = package.with_suffix(".cmf").read_text(encoding="utf-8")
 
         self.assertEqual(delivery["notice_id"], "NOTICE-1")
-        self.assertEqual(
-            delivery["subject"],
-            "ابلاغیه شماره 1405222366652 با تاریخ ثبت 1405/03/05 "
-            "مرجع دادگاه صلح قزوین موضوع ابلاغیه تبادل لوایح طرف : اسم طرف",
-        )
-        self.assertEqual(delivery["body"], expected_body)
+        self.assertEqual(delivery["subject"], subject)
+        self.assertEqual(delivery["body"], body)
         self.assertEqual(delivery["sha256"], expected_digest)
 
-    def test_large_cmf_body_is_explicitly_truncated(self):
+    def test_accepts_existing_cmf_with_valid_pargar_subject_and_body(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = self._write_pair(directory)
+            delivery = _prepare_pargar_candidate(package)
+
+        self.assertEqual(delivery["subject"], "موضوع")
+        self.assertEqual(delivery["body"], "متن")
+
+    def test_preserves_long_multiline_body_without_truncation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            body = "  آغاز\n" + ("متن فارسی و طولانی\n" * 800) + "\nپایان  "
+            package = self._write_pair(
+                directory,
+                consumers__pargar={
+                    "attachment": "notice.zip", "subject": "موضوع", "body": body,
+                },
+            )
+            delivery = _prepare_pargar_candidate(package)
+
+        self.assertGreater(len(body), 10_000)
+        self.assertEqual(delivery["body"], body)
+
+    def test_uses_only_consumers_pargar_subject_and_body(self):
         with tempfile.TemporaryDirectory() as directory:
             package = self._write_pair(directory)
             manifest_path = package.with_suffix(".cmf")
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            manifest["padding"] = "x" * (MAX_PARGAR_BODY_CHARS + 500)
+            manifest.update({
+                "notice_no": "ROOT-NOTICE",
+                "web_datetime": "ROOT-DATE",
+                "issuer_unit_name": "ROOT-ISSUER",
+                "subject_type": "ROOT-SUBJECT",
+                "parties": [{"name": "ROOT-PARTY"}],
+                "subject": "ROOT-MESSAGE-SUBJECT",
+                "body": "ROOT-MESSAGE-BODY",
+            })
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
             delivery = _prepare_pargar_candidate(package)
 
-        self.assertEqual(len(delivery["body"]), MAX_PARGAR_BODY_CHARS)
-        self.assertTrue(delivery["body"].endswith(CMF_TRUNCATION_MARKER))
+        self.assertEqual(delivery["subject"], "موضوع")
+        self.assertEqual(delivery["body"], "متن")
 
-    def test_subject_uses_placeholder_for_unusable_descriptive_fields(self):
+    def test_rejects_missing_non_string_or_empty_pargar_message_fields(self):
         cases = (
-            {"notice_no": ""},
-            {"web_datetime": None},
-            {"issuer_unit_name": ""},
-            {"subject_type": ""},
-            {"parties": "نام طرف"},
-            {"parties": [{"name": ""}]},
+            None,
+            [],
+            {"attachment": "notice.zip", "body": "متن"},
+            {"attachment": "notice.zip", "subject": "موضوع"},
+            {"attachment": "notice.zip", "subject": 123, "body": "متن"},
+            {"attachment": "notice.zip", "subject": "موضوع", "body": ["متن"]},
+            {"attachment": "notice.zip", "subject": "  ", "body": "متن"},
+            {"attachment": "notice.zip", "subject": "موضوع", "body": "\n\t"},
         )
-        for changes in cases:
-            with self.subTest(changes=changes), tempfile.TemporaryDirectory() as directory:
-                package = self._write_pair(directory)
-                manifest_path = package.with_suffix(".cmf")
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                manifest.update(changes)
-                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-                delivery = _prepare_pargar_candidate(package)
-                self.assertIn("ثبت نشده", delivery["subject"])
-
-    def test_subject_uses_placeholder_when_parties_are_unavailable(self):
-        for parties in ([], None):
-            with self.subTest(parties=parties), tempfile.TemporaryDirectory() as directory:
-                package = self._write_pair(directory)
-                manifest_path = package.with_suffix(".cmf")
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                if parties is None:
-                    manifest.pop("parties")
-                else:
-                    manifest["parties"] = parties
-                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-
-                delivery = _prepare_pargar_candidate(package)
-
-                self.assertTrue(delivery["subject"].endswith("طرف : ثبت نشده"))
+        for pargar in cases:
+            with self.subTest(pargar=pargar), tempfile.TemporaryDirectory() as directory:
+                package = self._write_pair(directory, consumers__pargar=pargar)
+                with self.assertRaises(PargarError):
+                    _prepare_pargar_candidate(package)
 
     def test_rejects_zip_without_same_named_cmf(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -206,7 +219,9 @@ class PargarCmfTest(unittest.TestCase):
 
     def test_rejects_catalog_and_missing_intent(self):
         with tempfile.TemporaryDirectory() as directory:
-            catalog = self._write_pair(directory, name="CAT-PKG--one.zip")
+            catalog = self._write_pair(
+                directory, name="CAT-PKG--one.zip", intent="catalog_response"
+            )
             with self.assertRaisesRegex(PargarError, "کاتالوگ"):
                 _prepare_pargar_candidate(catalog)
 
@@ -218,9 +233,14 @@ class PargarCmfTest(unittest.TestCase):
             with self.assertRaisesRegex(PargarError, "پاسخ کاتالوگ"):
                 _prepare_pargar_candidate(response)
 
+            catalog_only = self._write_pair(directory, name="catalog-only.zip", intent="catalog_only")
+            with self.assertRaisesRegex(PargarError, "pargar_auto"):
+                _prepare_pargar_candidate(catalog_only)
+
     def test_rejects_attachment_size_and_hash_mismatches(self):
         cases = (
             {"consumers__pargar": {"attachment": "other.zip", "subject": "موضوع", "body": "متن"}},
+            {"package__filename": "other.zip"},
             {"package__size": 999},
             {"package__sha256": "0" * 64},
         )
@@ -291,8 +311,8 @@ class PargarCmfTest(unittest.TestCase):
         self.assertEqual(captured["path"], package)
         self.assertIs(captured["sender"], sender)
         self.assertIs(captured["receivers"], receivers)
-        self.assertIn("ابلاغیه شماره 1405222366652", captured["options"]["subject"])
-        self.assertIn('"notice_id": "NOTICE-1"', captured["options"]["body"])
+        self.assertEqual(captured["options"]["subject"], "موضوع")
+        self.assertEqual(captured["options"]["body"], "متن")
         self.assertEqual(row, ("NOTICE-1", "sent", "MAIL-1"))
         self.assertTrue(any(level == "success" for level, _message in events))
 
@@ -323,11 +343,12 @@ class PargarCmfTest(unittest.TestCase):
         for error in (PargarError("failed"), AmbiguousSendError("ambiguous")):
             with self.subTest(error=type(error).__name__), tempfile.TemporaryDirectory() as directory:
                 folder = Path(directory) / "incoming"
+                data_dir = Path(directory) / "state"
                 folder.mkdir()
-                self._write_pair(folder)
+                package = self._write_pair(folder)
                 notifications = []
                 monitor = PargarFolderMonitor(
-                    Path(directory) / "state",
+                    data_dir,
                     lambda *_args: None,
                     on_sent=lambda *args: notifications.append(args),
                 )
@@ -340,7 +361,83 @@ class PargarCmfTest(unittest.TestCase):
                 with patch.object(monitor._stop, "wait", return_value=False):
                     monitor._run(folder, Client(), {}, [{}], "template", 5, True)
 
+                db = _state_db(data_dir / "pargar-state.sqlite3")
+                row = db.execute(
+                    "SELECT status,mail_id FROM messages WHERE hash=?",
+                    (hashlib.sha256(package.read_bytes()).hexdigest(),),
+                ).fetchone()
+                db.close()
+
             self.assertEqual(notifications, [])
+            self.assertEqual(
+                row,
+                ("ambiguous" if isinstance(error, AmbiguousSendError) else "failed", None),
+            )
+
+    def test_monitor_records_length_limit_error_without_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "incoming"
+            data_dir = Path(directory) / "state"
+            folder.mkdir()
+            body = "س" * 12_001
+            package = self._write_pair(
+                folder,
+                consumers__pargar={
+                    "attachment": "notice.zip", "subject": "موضوع", "body": body,
+                },
+            )
+            events = []
+            monitor = None
+
+            def emit(level, message):
+                events.append((level, message))
+                if level == "error":
+                    monitor.stop()
+
+            monitor = PargarFolderMonitor(data_dir, emit)
+
+            client = Mock()
+            with patch.object(monitor._stop, "wait", return_value=False):
+                monitor._run(folder, client, {}, [{}], "template", 5, True)
+
+            db = _state_db(data_dir / "pargar-state.sqlite3")
+            row = db.execute(
+                "SELECT status,mail_id,detail FROM messages WHERE hash=?",
+                (hashlib.sha256(package.read_bytes()).hexdigest(),),
+            ).fetchone()
+            db.close()
+
+        client.send_file.assert_not_called()
+        self.assertEqual(row[:2], ("failed", None))
+        self.assertIn("12001", row[2])
+        self.assertIn("6000", row[2])
+        self.assertIn("3 صفحه", row[2])
+        self.assertFalse(any(level == "success" for level, _message in events))
+
+    def test_configured_page_limit_allows_unchanged_body_within_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "incoming"
+            folder.mkdir()
+            body = "س" * 12_001
+            package = self._write_pair(
+                folder,
+                consumers__pargar={
+                    "attachment": "notice.zip", "subject": "موضوع", "body": body,
+                },
+            )
+            captured = {}
+            monitor = PargarFolderMonitor(Path(directory) / "state", lambda *_args: None)
+
+            class Client:
+                def send_file(self, path, *_args, **options):
+                    captured.update(path=path, body=options["body"])
+                    monitor.stop()
+                    return {"Succeeded": True, "MailId": "MAIL-LONG"}
+
+            with patch.object(monitor._stop, "wait", return_value=False):
+                monitor._run(folder, Client(), {}, [{}], "template", 5, True, 7)
+
+        self.assertEqual(captured, {"path": package, "body": body})
 
     def test_manual_test_send_also_requires_and_uses_cmf(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -367,8 +464,8 @@ class PargarCmfTest(unittest.TestCase):
         self.assertEqual(mail_id, "MAIL-TEST")
         self.assertIs(captured["sender"], sender)
         self.assertIs(captured["receivers"], receivers)
-        self.assertIn("ابلاغیه شماره 1405222366652", captured["options"]["subject"])
-        self.assertIn('"notice_id": "NOTICE-1"', captured["options"]["body"])
+        self.assertEqual(captured["options"]["subject"], "موضوع")
+        self.assertEqual(captured["options"]["body"], "متن")
         self.assertEqual(notifications, [(package, "MAIL-TEST")])
 
     def test_manual_test_send_can_override_subject_and_body_after_cmf_validation(self):

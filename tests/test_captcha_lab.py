@@ -111,6 +111,7 @@ class BatchCaptureTest(unittest.TestCase):
         app._pargar_client = Mock(return_value=client)
         app.pargar_test_subject = Mock(**{"get.return_value": "موضوع تست"})
         app.pargar_test_body = Mock(**{"get.return_value": "متن تست"})
+        app.pargar_message_max_pages = Mock(**{"get.return_value": 3})
         app._log_pargar = Mock()
         app._submit_pargar = Mock()
 
@@ -124,7 +125,7 @@ class BatchCaptureTest(unittest.TestCase):
         app._submit_pargar.assert_called_once_with(
             "pargar_test_send", app.pargar_monitor.send_test_zip,
             Path("notice.zip"), client, sender, receivers,
-            "متن تست", "موضوع تست", "متن تست",
+            "متن تست", "موضوع تست", "متن تست", 3,
             success=app._show_pargar_test_sent,
         )
 
@@ -1579,6 +1580,8 @@ class OrganizationalUiTest(unittest.TestCase):
         self.assertIsNotNone(self.app.pargar_canvas.bbox("all"))
         self.assertTrue(self.app.pargar_test_subject.get())
         self.assertTrue(self.app.pargar_test_body.get("1.0", "end-1c").strip())
+        self.assertEqual(self.app.pargar_message_max_pages.get(), 3)
+        self.assertEqual(self.app._current_settings().pargar_message_max_pages, 3)
 
     def test_upload_and_download_monitor_controls_update_local_status(self):
         with patch.object(self.app, "_upload_folder") as upload:

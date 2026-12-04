@@ -38,6 +38,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(settings.upload_interval_seconds, 10)
         self.assertFalse(settings.auto_download_enabled)
         self.assertEqual(settings.download_interval_seconds, 10)
+        self.assertEqual(settings.pargar_message_max_pages, 3)
 
     def test_settings_round_trip_and_ignore_future_fields(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -53,6 +54,7 @@ class SettingsTest(unittest.TestCase):
                 upload_interval_seconds=45,
                 auto_download_enabled=True,
                 download_interval_seconds=30,
+                pargar_message_max_pages=8,
             )
             path = save_settings(base_dir, expected)
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -90,6 +92,11 @@ class SettingsTest(unittest.TestCase):
         for seconds in (4, 3601):
             with self.subTest(seconds=seconds), self.assertRaisesRegex(ValueError, "بازه آپلود"):
                 AppSettings(upload_interval_seconds=seconds).validate()
+
+    def test_pargar_message_page_limit_outside_allowed_range_is_rejected(self):
+        for pages in (True, 0, 101, 3.5):
+            with self.subTest(pages=pages), self.assertRaisesRegex(ValueError, "سقف متن پیام پرگار"):
+                AppSettings(pargar_message_max_pages=pages).validate()
 
 
 @unittest.skipUnless(os.name == "nt", "Windows DPAPI is required")

@@ -22,8 +22,7 @@ from pathlib import Path
 TEMP_SUFFIXES = (".tmp", ".part", ".crdownload")
 DEFAULT_MESSAGE = "فایل «{filename}» جهت بررسی ارسال می‌شود."
 CATALOG_PREFIX = "CAT-PKG--"
-MAX_PARGAR_BODY_CHARS = 10_000
-CMF_TRUNCATION_MARKER = "\n\n[محتوای CMF به علت طول زیاد کوتاه شد.]"
+PARGAR_CHARS_PER_PAGE = 2_000
 
 
 class PargarError(RuntimeError):
@@ -219,6 +218,18 @@ def fingerprint(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _validate_pargar_body_length(body: str, max_pages: int) -> None:
+    if isinstance(max_pages, bool) or not isinstance(max_pages, int) or not 1 <= max_pages <= 100:
+        raise PargarError("سقف متن پیام پرگار باید بین ۱ تا ۱۰۰ صفحه باشد.")
+    max_chars = max_pages * PARGAR_CHARS_PER_PAGE
+    actual_chars = len(body)
+    if actual_chars > max_chars:
+        raise PargarError(
+            f"طول متن پیام پرگار {actual_chars} نویسه است و از سقف {max_chars} نویسه "
+            f"({max_pages} صفحه × {PARGAR_CHARS_PER_PAGE}) بیشتر است؛ ارسال انجام نشد."
+        )
+
+
 def _prepare_pargar_candidate(path: Path) -> dict:
     """Validate one Eblaghyar ZIP and return its CMF-owned Pargar fields."""
     path = Path(path)
@@ -269,30 +280,12 @@ def _prepare_pargar_candidate(path: Path) -> dict:
     if digest != expected_hash.lower():
         raise PargarError("SHA-256 بسته با package داخل CMF تطبیق ندارد.")
 
-    values = {}
-    for field in ("notice_no", "web_datetime", "issuer_unit_name", "subject_type"):
-        value = manifest.get(field)
-        values[field] = value.strip() if isinstance(value, str) else ""
-    registration_date = values["web_datetime"].split("-", 1)[0].strip() or "ثبت نشده"
-
-    parties = manifest.get("parties")
-    if not isinstance(parties, list):
-        parties = []
-    party_names = []
-    for party in parties:
-        name = party.get("name") if isinstance(party, dict) else None
-        if isinstance(name, str) and name.strip():
-            party_names.append(name.strip())
-    parties_text = "، ".join(party_names) or "ثبت نشده"
-    subject = (
-        f"ابلاغیه شماره {values['notice_no'] or 'ثبت نشده'} با تاریخ ثبت {registration_date} "
-        f"مرجع {values['issuer_unit_name'] or 'ثبت نشده'} موضوع {values['subject_type'] or 'ثبت نشده'} "
-        f"طرف : {parties_text}"
-    )
-    if len(manifest_text) > MAX_PARGAR_BODY_CHARS:
-        body = manifest_text[:MAX_PARGAR_BODY_CHARS - len(CMF_TRUNCATION_MARKER)] + CMF_TRUNCATION_MARKER
-    else:
-        body = manifest_text
+    subject = pargar.get("subject")
+    body = pargar.get("body")
+    if not isinstance(subject, str) or not subject.strip():
+        raise PargarError("موضوع معتبر در consumers.pargar.subject وجود ندارد.")
+    if not isinstance(body, str) or not body.strip():
+        raise PargarError("متن معتبر در consumers.pargar.body وجود ندارد.")
     return {
         "notice_id": notice_id.strip(),
         "sha256": digest,
@@ -383,7 +376,8 @@ class PargarFolderMonitor:
         return self._thread is not None and self._thread.is_alive()
 
     def start(self, *, folder: Path, client: PargarClient, sender: dict, receivers: list[dict],
-              template: str, interval: int, process_existing: bool = False):
+              template: str, interval: int, process_existing: bool = False,
+              max_message_pages: int = 3):
         if self.running:
             raise PargarError("پایش پوشه پرگار از قبل فعال است.")
         folder = Path(folder)
@@ -394,7 +388,10 @@ class PargarFolderMonitor:
         self._stop.clear()
         self._thread = threading.Thread(
             target=self._run,
-            args=(folder, client, sender, receivers, template, max(5, int(interval)), process_existing),
+            args=(
+                folder, client, sender, receivers, template, max(5, int(interval)),
+                process_existing, max_message_pages,
+            ),
             daemon=True, name="pargar-folder-monitor",
         )
         self._thread.start()
@@ -410,7 +407,10 @@ class PargarFolderMonitor:
         except Exception as error:
             self.emit("warning", f"اعلان ارسال پرگار نمایش داده نشد: {error}")
 
-    def send_test_zip(self, path, client, sender, receivers, message, subject=None, body=None):
+    def send_test_zip(
+        self, path, client, sender, receivers, message, subject=None, body=None,
+        max_message_pages=3,
+    ):
         if path.suffix.lower() != ".zip" or not zipfile.is_zipfile(path):
             raise PargarError("یک فایل ZIP معتبر انتخاب کنید.")
         delivery = _prepare_pargar_candidate(path)
@@ -437,16 +437,20 @@ class PargarFolderMonitor:
                 if not claim.rowcount:
                     raise PargarError("این فایل قبلاً ارسال شده یا وضعیت ارسال قبلی آن نیاز به بررسی دارد.")
             try:
+                selected_body = delivery["body"] if body is None else body
+                _validate_pargar_body_length(selected_body, max_message_pages)
                 result = client.send_file(
                     path, sender, receivers, message, expected_sha256=digest,
                     subject=delivery["subject"] if subject is None else subject,
-                    body=delivery["body"] if body is None else body,
+                    body=selected_body,
                 )
             except Exception as error:
                 status = "ambiguous" if isinstance(error, AmbiguousSendError) else "failed"
                 with db:
-                    db.execute("UPDATE messages SET status=?,updated_at=? WHERE hash=?",
-                               (status, time.time(), digest))
+                    db.execute(
+                        "UPDATE messages SET status=?,detail=?,updated_at=? WHERE hash=?",
+                        (status, str(error), time.time(), digest),
+                    )
                 raise
             mail_id = str(result["MailId"])
             with db:
@@ -457,7 +461,10 @@ class PargarFolderMonitor:
         finally:
             db.close()
 
-    def _run(self, folder, client, sender, receivers, template, interval, process_existing):
+    def _run(
+        self, folder, client, sender, receivers, template, interval, process_existing,
+        max_message_pages=3,
+    ):
         self.data_dir.mkdir(parents=True, exist_ok=True)
         db = _state_db(self.data_dir / "pargar-state.sqlite3")
         rows = list(db.execute("SELECT notice_id,hash,status FROM messages"))
@@ -532,6 +539,7 @@ class PargarFolderMonitor:
                             continue
                         self.emit("info", f"در حال ارسال: {path.name}")
                         try:
+                            _validate_pargar_body_length(delivery["body"], max_message_pages)
                             result = client.send_file(
                                 path, sender, receivers, template, expected_sha256=digest,
                                 subject=delivery["subject"], body=delivery["body"],
