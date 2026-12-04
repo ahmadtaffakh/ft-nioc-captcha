@@ -24,7 +24,13 @@ from ft_auto_uploader import (
     process_file,
     stage_download,
 )
-from ft_runtime import BrowserSession, RuntimeActivity, RuntimeResult, capture_captcha_bytes
+from ft_runtime import (
+    BrowserSession,
+    RuntimeActivity,
+    RuntimeLog,
+    RuntimeResult,
+    capture_captcha_bytes,
+)
 from ft_runtime import load_model as load_runtime_model
 from ft_settings import load_settings
 
@@ -98,6 +104,33 @@ class BatchCaptureTest(unittest.TestCase):
 
         self.assertIsNone(legacy.size_bytes)
         self.assertEqual(sized.size_bytes, 2048)
+
+    def test_runtime_log_keeps_optional_connection_state_backward_compatible(self):
+        legacy = RuntimeLog("info", "message")
+
+        self.assertIsNone(legacy.connection_state)
+
+    def test_connection_state_uses_structured_log_field_instead_of_message(self):
+        app = CaptchaLabApp.__new__(CaptchaLabApp)
+        app.results = queue.Queue()
+        app.results.put(RuntimeLog("info", "متن قابل تغییر", "checking"))
+        app.results.put(RuntimeLog("success", "متن قابل تغییر", "connected"))
+        app.results.put(RuntimeLog("warning", "متن قابل تغییر", "disconnected"))
+        app.results.put(RuntimeLog("info", "نشست FT پایان یافته؛ متن قدیمی بدون وضعیت"))
+        app._set_ft_connection = Mock()
+        app._log = Mock()
+        app.root = Mock()
+
+        app._poll_results()
+
+        self.assertEqual(
+            app._set_ft_connection.call_args_list,
+            [
+                call("در حال بررسی", "متن قابل تغییر"),
+                call("متصل", "متن قابل تغییر"),
+                call("قطع", "متن قابل تغییر"),
+            ],
+        )
 
     def test_pargar_test_send_uses_visible_subject_and_body_fields(self):
         app = CaptchaLabApp.__new__(CaptchaLabApp)
@@ -211,6 +244,12 @@ class BatchCaptureTest(unittest.TestCase):
             session._ensure_file_manager()
         session.login.assert_called_once()
         button.wait_for.assert_called_once_with(state="visible", timeout=10_000)
+        connection_states = [
+            item.connection_state
+            for item in list(session.results.queue)
+            if isinstance(item, RuntimeLog)
+        ]
+        self.assertEqual(connection_states, ["checking", "connected"])
 
     def test_download_api_rejects_html_and_redirects(self):
         html = Mock(ok=True, status=200, headers={"content-type": "text/html"})

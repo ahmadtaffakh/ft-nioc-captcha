@@ -3431,12 +3431,13 @@ class CaptchaLabApp:
                 )
                 continue
             if isinstance(result, RuntimeLog):
-                if result.message.startswith("نشست FT پایان یافته"):
-                    self._set_ft_connection("در حال بررسی", result.message)
-                elif result.message.startswith("ورود مجدد انجام شد"):
-                    self._set_ft_connection("متصل", result.message)
-                elif result.message.startswith("ورود لازم است"):
-                    self._set_ft_connection("قطع", result.message)
+                connection_state = {
+                    "checking": "در حال بررسی",
+                    "connected": "متصل",
+                    "disconnected": "قطع",
+                }.get(result.connection_state)
+                if connection_state:
+                    self._set_ft_connection(connection_state, result.message)
                 self._log(result.level, result.message)
                 continue
             if isinstance(result, RuntimeStarted):

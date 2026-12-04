@@ -99,6 +99,7 @@ class RuntimeLog:
 
     level: str
     message: str
+    connection_state: str | None = None
 
 
 @dataclass(frozen=True)
@@ -211,8 +212,10 @@ class BrowserSession:
         future.add_done_callback(completed)
         return task_id
 
-    def _emit(self, level: str, message: str) -> None:
-        self.results.put(RuntimeLog(level, message))
+    def _emit(
+        self, level: str, message: str, connection_state: str | None = None
+    ) -> None:
+        self.results.put(RuntimeLog(level, message, connection_state))
 
     def _emit_activity(
         self,
@@ -234,7 +237,11 @@ class BrowserSession:
                     settings = load_settings(self.profile_dir.parent)
                     credentials = load_credentials(self.profile_dir.parent)
                     if credentials:
-                        self._emit("info", "نشست FT پایان یافته؛ ورود مجدد خودکار در حال انجام است.")
+                        self._emit(
+                            "info",
+                            "نشست FT پایان یافته؛ ورود مجدد خودکار در حال انجام است.",
+                            "checking",
+                        )
                         self.login(
                             *credentials, settings.selector,
                             self.profile_dir.parent / "captcha-model",
@@ -242,11 +249,19 @@ class BrowserSession:
                             settings.captcha_submit_delay_seconds,
                         )
                         upload_button.wait_for(state="visible", timeout=10_000)
-                        self._emit("success", "ورود مجدد انجام شد؛ عملیات ادامه می‌یابد.")
+                        self._emit(
+                            "success",
+                            "ورود مجدد انجام شد؛ عملیات ادامه می‌یابد.",
+                            "connected",
+                        )
                         return
                 except Exception:
                     self._emit("warning", "ورود مجدد خودکار تکمیل نشد.")
-            self._emit("warning", "ورود لازم است؛ ورود دستی را در مرورگر کامل کنید.")
+            self._emit(
+                "warning",
+                "ورود لازم است؛ ورود دستی را در مرورگر کامل کنید.",
+                "disconnected",
+            )
             upload_button.wait_for(state="visible", timeout=timeout_ms)
 
         wait_for_file_manager(
