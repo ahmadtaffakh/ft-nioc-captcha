@@ -472,6 +472,7 @@ class PargarFolderMonitor:
             (notice_id, digest) for notice_id, digest, status in rows
             if notice_id and status in {"sent", "ambiguous", "sending"}
         }
+        settled_deliveries = set(known_deliveries)
         retry_deliveries = {
             (notice_id, digest) for notice_id, digest, status in rows
             if notice_id and status == "failed"
@@ -489,6 +490,7 @@ class PargarFolderMonitor:
                 return
         self.emit("info", f"پایش پرگار فعال شد: {folder}")
         stable = {}
+        settled_signatures = {}
         try:
             while not self._stop.is_set():
                 try:
@@ -505,11 +507,16 @@ class PargarFolderMonitor:
                         stat = path.stat()
                         signature = (stat.st_size, stat.st_mtime_ns)
                         key = str(path.resolve())
+                        if settled_signatures.get(key) == signature:
+                            continue
+                        settled_signatures.pop(key, None)
                         delivery = None
                         if baseline.get(key) == signature and not process_existing:
                             delivery = _prepare_pargar_candidate(path)
                             identity = (delivery["notice_id"], delivery["sha256"])
                             if identity not in retry_deliveries:
+                                if identity in settled_deliveries:
+                                    settled_signatures[key] = signature
                                 continue
                         prior = stable.get(key)
                         if prior and prior[0] == signature:
@@ -522,6 +529,8 @@ class PargarFolderMonitor:
                         digest = delivery["sha256"]
                         identity = (delivery["notice_id"], digest)
                         if identity in known_deliveries:
+                            if identity in settled_deliveries:
+                                settled_signatures[key] = signature
                             stable.pop(key, None)
                             continue
                         claim = db.execute(
@@ -557,6 +566,9 @@ class PargarFolderMonitor:
                         db.commit()
                         known_deliveries.add(identity)
                         retry_deliveries.discard(identity)
+                        if status in {"sent", "ambiguous"}:
+                            settled_deliveries.add(identity)
+                            settled_signatures[key] = signature
                         level = "success" if status == "sent" else "error"
                         suffix = f" (شناسه پیام: {mail_id})" if mail_id else ""
                         self.emit(level, f"{path.name}: {detail}{suffix}")

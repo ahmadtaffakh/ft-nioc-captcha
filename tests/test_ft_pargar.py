@@ -13,6 +13,7 @@ from ft_pargar import (
     PargarFolderMonitor,
     _prepare_pargar_candidate,
     _state_db,
+    fingerprint,
     inspect_pargar_folder,
     list_pargar_history,
 )
@@ -315,6 +316,96 @@ class PargarCmfTest(unittest.TestCase):
         self.assertEqual(captured["options"]["body"], "متن")
         self.assertEqual(row, ("NOTICE-1", "sent", "MAIL-1"))
         self.assertTrue(any(level == "success" for level, _message in events))
+
+    def test_monitor_hashes_known_unchanged_delivery_only_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "incoming"
+            data_dir = Path(directory) / "state"
+            folder.mkdir()
+            data_dir.mkdir()
+            package = self._write_pair(folder)
+            digest = fingerprint(package)
+            db = _state_db(data_dir / "pargar-state.sqlite3")
+            with db:
+                db.execute(
+                    "INSERT INTO messages(hash,source_path,status,updated_at,notice_id) "
+                    "VALUES(?,?,?,?,?)",
+                    (digest, str(package), "sent", 1, "NOTICE-1"),
+                )
+            db.close()
+            monitor = PargarFolderMonitor(data_dir, lambda *_args: None)
+
+            class SixCycles:
+                cycles = 0
+
+                def is_set(self):
+                    return self.cycles >= 6
+
+                def wait(self, _interval):
+                    self.cycles += 1
+                    return False
+
+            monitor._stop = SixCycles()
+            client = Mock()
+            with patch("ft_pargar.fingerprint", wraps=fingerprint) as measured:
+                monitor._run(folder, client, {}, [{}], "template", 5, True)
+
+        self.assertEqual(measured.call_count, 1)
+        client.send_file.assert_not_called()
+
+    def test_monitor_revalidates_known_path_after_signature_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "incoming"
+            data_dir = Path(directory) / "state"
+            folder.mkdir()
+            data_dir.mkdir()
+            package = self._write_pair(folder)
+            digest = fingerprint(package)
+            db = _state_db(data_dir / "pargar-state.sqlite3")
+            with db:
+                db.execute(
+                    "INSERT INTO messages(hash,source_path,status,updated_at,notice_id) "
+                    "VALUES(?,?,?,?,?)",
+                    (digest, str(package), "sent", 1, "NOTICE-1"),
+                )
+            db.close()
+            monitor = PargarFolderMonitor(data_dir, lambda *_args: None)
+
+            def replace_package():
+                with zipfile.ZipFile(package, "w") as archive:
+                    archive.writestr("notice.txt", "changed package content" * 20)
+                manifest_path = package.with_suffix(".cmf")
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                manifest["package"]["size"] = package.stat().st_size
+                manifest["package"]["sha256"] = hashlib.sha256(package.read_bytes()).hexdigest()
+                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+            class ChangeAfterKnown:
+                cycles = 0
+                stopped = False
+
+                def is_set(self):
+                    return self.stopped or self.cycles >= 6
+
+                def wait(self, _interval):
+                    self.cycles += 1
+                    if self.cycles == 2:
+                        replace_package()
+                    return False
+
+                def set(self):
+                    self.stopped = True
+
+            monitor._stop = ChangeAfterKnown()
+            client = Mock()
+            client.send_file.side_effect = lambda *_args, **_kwargs: (
+                monitor.stop() or {"Succeeded": True, "MailId": "MAIL-CHANGED"}
+            )
+            with patch("ft_pargar.fingerprint", wraps=fingerprint) as measured:
+                monitor._run(folder, client, {}, [{}], "template", 5, True)
+
+        self.assertEqual(measured.call_count, 2)
+        client.send_file.assert_called_once()
 
     def test_monitor_notifies_only_after_confirmed_send(self):
         with tempfile.TemporaryDirectory() as directory:
