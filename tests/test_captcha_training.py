@@ -1,6 +1,7 @@
 import base64
 import csv
 import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -185,6 +186,66 @@ class DatasetTest(unittest.TestCase):
             self.assertEqual(import_labeled_batch(batch_dir, dataset_dir, 5), 2)
             rows = read_labels(dataset_dir)
             self.assertEqual([label for _, label in rows], ["12345", "67890"])
+
+    def test_batch_import_reads_existing_labels_only_once(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            batch_dir = root / "batch"
+            dataset_dir = root / "dataset"
+            save_unlabeled_batch_sample(batch_dir, b"first", 1)
+            save_unlabeled_batch_sample(batch_dir, b"second", 2)
+            labels_path = batch_dir / "labels.csv"
+            with labels_path.open("w", encoding="utf-8-sig", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=["filename", "label"])
+                writer.writeheader()
+                writer.writerow({"filename": "images/captcha-000001.png", "label": "12345"})
+                writer.writerow({"filename": "images/captcha-000002.png", "label": "67890"})
+
+            with patch("captcha_training.read_labels", wraps=read_labels) as measured:
+                imported = import_labeled_batch(batch_dir, dataset_dir, 5)
+
+        self.assertEqual(imported, 2)
+        self.assertEqual(measured.call_count, 1)
+
+    def test_batch_import_rolls_back_all_new_files_if_commit_fails(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            batch_dir = root / "batch"
+            dataset_dir = root / "dataset"
+            existing_path = save_labeled_sample(
+                dataset_dir, b"existing", "54321", expected_length=5
+            )
+            existing_labels = read_labels(dataset_dir)
+            save_unlabeled_batch_sample(batch_dir, b"first", 1)
+            save_unlabeled_batch_sample(batch_dir, b"second", 2)
+            labels_path = batch_dir / "labels.csv"
+            with labels_path.open("w", encoding="utf-8-sig", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=["filename", "label"])
+                writer.writeheader()
+                writer.writerow({"filename": "images/captcha-000001.png", "label": "12345"})
+                writer.writerow({"filename": "images/captcha-000002.png", "label": "67890"})
+            replace = os.replace
+            replace_calls = 0
+
+            def fail_third_replace(source, destination):
+                nonlocal replace_calls
+                replace_calls += 1
+                if replace_calls == 3:
+                    raise OSError("commit failed")
+                return replace(source, destination)
+
+            with (
+                patch("captcha_training.os.replace", side_effect=fail_third_replace),
+                self.assertRaisesRegex(OSError, "commit failed"),
+            ):
+                import_labeled_batch(batch_dir, dataset_dir, 5)
+
+            images_dir = dataset_dir / "images"
+            remaining_images = {path.name for path in images_dir.iterdir()}
+            remaining_labels = read_labels(dataset_dir)
+
+        self.assertEqual(remaining_labels, existing_labels)
+        self.assertEqual(remaining_images, {existing_path.name})
 
     def test_import_skips_images_already_in_dataset(self):
         with tempfile.TemporaryDirectory() as temporary:

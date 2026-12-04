@@ -101,8 +101,9 @@ def import_labeled_batch(
         raise ValueError("فایل labels.csv در پوشه Batch پیدا نشد.")
 
     dataset_dir = Path(dataset_dir)
+    existing_labels = read_labels(dataset_dir)
     known_images = {}
-    for existing_filename, existing_label in read_labels(dataset_dir):
+    for existing_filename, existing_label in existing_labels:
         existing_bytes = (dataset_dir / existing_filename).read_bytes()
         digest = hashlib.sha256(existing_bytes).digest()
         previous_label = known_images.setdefault(digest, existing_label)
@@ -134,6 +135,8 @@ def import_labeled_batch(
             if not image_path.is_file():
                 raise ValueError(f"تصویر ردیف {row_number} پیدا نشد: {filename}")
             image_bytes = image_path.read_bytes()
+            if not image_bytes:
+                raise ValueError("ابتدا تصویر CAPTCHA را دریافت کنید.")
             digest = hashlib.sha256(image_bytes).digest()
             previous_label = known_images.get(digest)
             if previous_label is not None:
@@ -147,8 +150,11 @@ def import_labeled_batch(
 
     if not batch_rows:
         raise ValueError("Batch هیچ نمونه‌ای ندارد.")
-    for image_bytes, label in samples:
-        save_labeled_sample(dataset_dir, image_bytes, label, expected_length)
+    _save_labeled_samples(
+        dataset_dir,
+        samples,
+        existing_labels,
+    )
     return len(samples)
 
 
@@ -180,18 +186,36 @@ def save_labeled_sample(
         raise ValueError(f"طول برچسب باید دقیقاً {expected_length} رقم باشد.")
     if not image_bytes:
         raise ValueError("ابتدا تصویر CAPTCHA را دریافت کنید.")
+    existing = read_labels(dataset_dir)
+    return _save_labeled_samples(
+        dataset_dir,
+        [(image_bytes, normalized)],
+        existing,
+    )[0]
 
+
+def _save_labeled_samples(
+    dataset_dir: Path,
+    samples: list[tuple[bytes, str]],
+    existing: list[tuple[str, str]],
+) -> list[Path]:
+    """Atomically append validated samples with one labels.csv replacement."""
+    if not samples:
+        return []
+
+    dataset_dir = Path(dataset_dir)
     images_dir, labels_path = dataset_paths(dataset_dir)
     images_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"captcha-{time.time_ns()}-{uuid.uuid4().hex[:8]}.png"
-    image_path = images_dir / filename
-    temporary_image = image_path.with_suffix(".tmp")
-    temporary_image.write_bytes(image_bytes)
-    os.replace(temporary_image, image_path)
-
-    existing = read_labels(dataset_dir)
     temporary_labels = labels_path.with_suffix(".tmp")
+    prepared = []
     try:
+        for image_bytes, normalized in samples:
+            filename = f"captcha-{time.time_ns()}-{uuid.uuid4().hex[:8]}.png"
+            image_path = images_dir / filename
+            temporary_image = image_path.with_suffix(".tmp")
+            prepared.append((temporary_image, image_path, normalized))
+            temporary_image.write_bytes(image_bytes)
+            os.replace(temporary_image, image_path)
         with temporary_labels.open("w", encoding="utf-8", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=["filename", "label"])
             writer.writeheader()
@@ -199,13 +223,18 @@ def save_labeled_sample(
                 writer.writerow(
                     {"filename": existing_filename, "label": existing_label}
                 )
-            writer.writerow({"filename": f"images/{filename}", "label": normalized})
+            for _temporary, image_path, normalized in prepared:
+                writer.writerow(
+                    {"filename": f"images/{image_path.name}", "label": normalized}
+                )
         os.replace(temporary_labels, labels_path)
     except Exception:
-        image_path.unlink(missing_ok=True)
+        for temporary_image, image_path, _normalized in prepared:
+            temporary_image.unlink(missing_ok=True)
+            image_path.unlink(missing_ok=True)
         temporary_labels.unlink(missing_ok=True)
         raise
-    return image_path
+    return [image_path for _temporary, image_path, _normalized in prepared]
 
 
 def validate_dataset(
