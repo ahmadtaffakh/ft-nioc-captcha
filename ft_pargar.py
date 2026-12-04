@@ -498,6 +498,7 @@ class PargarFolderMonitor:
         self.emit("info", f"پایش پرگار فعال شد: {folder}")
         stable = {}
         settled_signatures = {}
+        rejected_signatures = {}
         try:
             while not self._stop.is_set():
                 try:
@@ -510,6 +511,8 @@ class PargarFolderMonitor:
                         continue
                     if path.suffix.lower() != ".zip":
                         continue
+                    key = str(path)
+                    validation_signature = None
                     try:
                         stat = path.stat()
                         signature = (stat.st_size, stat.st_mtime_ns)
@@ -517,8 +520,30 @@ class PargarFolderMonitor:
                         if settled_signatures.get(key) == signature:
                             continue
                         settled_signatures.pop(key, None)
+                        manifest_path = path.with_suffix(".cmf")
+                        try:
+                            manifest_stat = manifest_path.stat()
+                            manifest_signature = (
+                                manifest_stat.st_size,
+                                manifest_stat.st_mtime_ns,
+                            )
+                        except FileNotFoundError:
+                            manifest_signature = None
+                        validation_signature = (signature, manifest_signature)
+                        cached_rejection = rejected_signatures.get(key)
+                        if (
+                            cached_rejection
+                            and cached_rejection[0] != validation_signature
+                        ):
+                            rejected_signatures.pop(key, None)
+                            cached_rejection = None
                         delivery = None
                         if baseline.get(key) == signature and not process_existing:
+                            if cached_rejection:
+                                self.emit(
+                                    "error", f"{path.name}: {cached_rejection[1]}"
+                                )
+                                continue
                             delivery = _prepare_pargar_candidate(path)
                             identity = (delivery["notice_id"], delivery["sha256"])
                             if identity not in retry_deliveries:
@@ -531,6 +556,10 @@ class PargarFolderMonitor:
                         else:
                             stable[key] = (signature, 1)
                         if stable[key][1] < 2:
+                            continue
+                        if cached_rejection:
+                            self.emit("error", f"{path.name}: {cached_rejection[1]}")
+                            stable.pop(key, None)
                             continue
                         delivery = delivery or _prepare_pargar_candidate(path)
                         digest = delivery["sha256"]
@@ -583,8 +612,17 @@ class PargarFolderMonitor:
                             self._notify_sent(path, mail_id)
                         stable.pop(key, None)
                     except (OSError, PargarError) as error:
+                        if (
+                            isinstance(error, PargarError)
+                            and not isinstance(error.__cause__, OSError)
+                            and validation_signature is not None
+                        ):
+                            rejected_signatures[key] = (
+                                validation_signature,
+                                str(error),
+                            )
                         self.emit("error", f"{path.name}: {error}")
-                        stable.pop(str(path), None)
+                        stable.pop(key, None)
                 self._stop.wait(interval)
         finally:
             db.close()

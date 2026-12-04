@@ -499,6 +499,111 @@ class PargarCmfTest(unittest.TestCase):
         self.assertEqual(measured.call_count, 2)
         client.send_file.assert_called_once()
 
+    def test_monitor_reuses_unchanged_rejection_but_keeps_error_reporting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "incoming"
+            folder.mkdir()
+            package = self._write_pair(folder, package__sha256="0" * 64)
+            events = []
+            monitor = PargarFolderMonitor(
+                Path(directory) / "state",
+                lambda level, message: events.append((level, message)),
+            )
+            client = Mock()
+            with (
+                patch.object(monitor._stop, "is_set", side_effect=[False] * 6 + [True]),
+                patch.object(monitor._stop, "wait", return_value=False),
+                patch(
+                    "ft_pargar._prepare_pargar_candidate",
+                    wraps=_prepare_pargar_candidate,
+                ) as measured,
+            ):
+                monitor._run(folder, client, {}, [{}], "template", 5, True)
+
+        errors = [message for level, message in events if level == "error"]
+        self.assertEqual(measured.call_count, 1)
+        self.assertEqual(len(errors), 3)
+        self.assertTrue(all(package.name in message for message in errors))
+        client.send_file.assert_not_called()
+
+    def test_monitor_does_not_cache_transient_candidate_read_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "incoming"
+            folder.mkdir()
+            self._write_pair(folder)
+            monitor = PargarFolderMonitor(
+                Path(directory) / "state", lambda *_args: None
+            )
+
+            def transient_failure(_path):
+                try:
+                    raise OSError("temporary read failure")
+                except OSError as error:
+                    raise PargarError("CMF قابل‌خواندن نیست") from error
+
+            with (
+                patch.object(monitor._stop, "is_set", side_effect=[False] * 4 + [True]),
+                patch.object(monitor._stop, "wait", return_value=False),
+                patch(
+                    "ft_pargar._prepare_pargar_candidate",
+                    side_effect=transient_failure,
+                ) as measured,
+            ):
+                monitor._run(folder, Mock(), {}, [{}], "template", 5, True)
+
+        self.assertEqual(measured.call_count, 2)
+
+    def test_monitor_revalidates_rejection_after_cmf_is_fixed_or_added(self):
+        for change in ("fixed", "added"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory) / "incoming"
+                folder.mkdir()
+                package = self._write_pair(folder)
+                manifest_path = package.with_suffix(".cmf")
+                valid_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if change == "fixed":
+                    invalid_manifest = dict(valid_manifest)
+                    invalid_manifest["package"] = dict(valid_manifest["package"])
+                    invalid_manifest["package"]["sha256"] = "0" * 64
+                    manifest_path.write_text(json.dumps(invalid_manifest), encoding="utf-8")
+                else:
+                    manifest_path.unlink()
+
+                sent = False
+                wait_count = 0
+
+                def repair_after_rejection(_interval):
+                    nonlocal wait_count
+                    wait_count += 1
+                    if wait_count == 2:
+                        manifest_path.write_text(
+                            json.dumps(valid_manifest, indent=2), encoding="utf-8"
+                        )
+                    return False
+
+                def send(*_args, **_kwargs):
+                    nonlocal sent
+                    sent = True
+                    return {"Succeeded": True, "MailId": "MAIL-REPAIRED"}
+
+                monitor = PargarFolderMonitor(
+                    Path(directory) / "state", lambda *_args: None
+                )
+                client = Mock()
+                client.send_file.side_effect = send
+                with (
+                    patch.object(monitor._stop, "is_set", side_effect=lambda: sent),
+                    patch.object(monitor._stop, "wait", side_effect=repair_after_rejection),
+                    patch(
+                        "ft_pargar._prepare_pargar_candidate",
+                        wraps=_prepare_pargar_candidate,
+                    ) as measured,
+                ):
+                    monitor._run(folder, client, {}, [{}], "template", 5, True)
+
+                self.assertEqual(measured.call_count, 2)
+                client.send_file.assert_called_once()
+
     def test_monitor_notifies_only_after_confirmed_send(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory) / "incoming"
