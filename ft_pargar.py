@@ -506,6 +506,7 @@ class PargarFolderMonitor:
                 except OSError as error:
                     self.emit("error", f"خطای دسترسی به پوشه؛ پایش متوقف شد: {error}")
                     return
+                seen_keys = set()
                 for path in paths:
                     if not path.is_file() or path.is_symlink() or path.name.lower().endswith(TEMP_SUFFIXES):
                         continue
@@ -517,6 +518,7 @@ class PargarFolderMonitor:
                         stat = path.stat()
                         signature = (stat.st_size, stat.st_mtime_ns)
                         key = str(path.resolve())
+                        seen_keys.add(key)
                         if settled_signatures.get(key) == signature:
                             continue
                         settled_signatures.pop(key, None)
@@ -623,6 +625,9 @@ class PargarFolderMonitor:
                             )
                         self.emit("error", f"{path.name}: {error}")
                         stable.pop(key, None)
+                for cache in (stable, settled_signatures, rejected_signatures):
+                    for missing_key in set(cache) - seen_keys:
+                        cache.pop(missing_key, None)
                 self._stop.wait(interval)
         finally:
             db.close()

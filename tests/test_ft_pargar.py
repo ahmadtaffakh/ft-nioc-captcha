@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 import zipfile
@@ -498,6 +499,61 @@ class PargarCmfTest(unittest.TestCase):
 
         self.assertEqual(measured.call_count, 2)
         client.send_file.assert_called_once()
+
+    def test_monitor_forgets_cached_path_after_file_is_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "incoming"
+            data_dir = Path(directory) / "state"
+            folder.mkdir()
+            data_dir.mkdir()
+            package = self._write_pair(folder)
+            manifest = package.with_suffix(".cmf")
+            package_bytes = package.read_bytes()
+            manifest_bytes = manifest.read_bytes()
+            package_stat = package.stat()
+            manifest_stat = manifest.stat()
+            digest = fingerprint(package)
+            db = _state_db(data_dir / "pargar-state.sqlite3")
+            with db:
+                db.execute(
+                    "INSERT INTO messages(hash,source_path,status,updated_at,notice_id) "
+                    "VALUES(?,?,?,?,?)",
+                    (digest, str(package), "sent", 1, "NOTICE-1"),
+                )
+            db.close()
+            monitor = PargarFolderMonitor(data_dir, lambda *_args: None)
+
+            class RemoveAndRestore:
+                cycles = 0
+
+                def is_set(self):
+                    return self.cycles >= 6
+
+                def wait(self, _interval):
+                    self.cycles += 1
+                    if self.cycles == 2:
+                        package.unlink()
+                        manifest.unlink()
+                    elif self.cycles == 3:
+                        package.write_bytes(package_bytes)
+                        manifest.write_bytes(manifest_bytes)
+                        os.utime(
+                            package,
+                            ns=(package_stat.st_atime_ns, package_stat.st_mtime_ns),
+                        )
+                        os.utime(
+                            manifest,
+                            ns=(manifest_stat.st_atime_ns, manifest_stat.st_mtime_ns),
+                        )
+                    return False
+
+            monitor._stop = RemoveAndRestore()
+            client = Mock()
+            with patch("ft_pargar.fingerprint", wraps=fingerprint) as measured:
+                monitor._run(folder, client, {}, [{}], "template", 5, True)
+
+        self.assertEqual(measured.call_count, 2)
+        client.send_file.assert_not_called()
 
     def test_monitor_reuses_unchanged_rejection_but_keeps_error_reporting(self):
         with tempfile.TemporaryDirectory() as directory:
