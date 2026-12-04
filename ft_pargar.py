@@ -131,9 +131,16 @@ class PargarClient:
         attachment = temporary_zip
         try:
             if path.suffix.lower() == ".zip":
-                shutil.copyfile(path, temporary_zip)
-                if expected_sha256 and fingerprint(temporary_zip) != expected_sha256:
-                    raise PargarError("محتوای فایل ZIP هنگام آماده‌سازی تغییر کرد؛ ارسال انجام نشد.")
+                if expected_sha256:
+                    digest = hashlib.sha256()
+                    with path.open("rb") as source, temporary_zip.open("wb") as target:
+                        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                            target.write(chunk)
+                            digest.update(chunk)
+                    if digest.hexdigest() != expected_sha256:
+                        raise PargarError("محتوای فایل ZIP هنگام آماده‌سازی تغییر کرد؛ ارسال انجام نشد.")
+                else:
+                    shutil.copyfile(path, temporary_zip)
             else:
                 with zipfile.ZipFile(temporary_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                     archive.write(path, arcname=path.name)

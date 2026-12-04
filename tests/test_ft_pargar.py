@@ -75,6 +75,98 @@ class PargarClientTest(unittest.TestCase):
             self.assertEqual(captured["bytes"], original_zip)
             self.assertEqual(captured["name"], "already.zip")
 
+    def test_existing_zip_is_hashed_while_copying_without_second_fingerprint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "already.zip"
+            original_bytes = b"zip bytes" * 200_000
+            source.write_bytes(original_bytes)
+            expected_hash = hashlib.sha256(original_bytes).hexdigest()
+            captured = {}
+
+            def capture(_message, attachment, _upload_name):
+                captured["bytes"] = attachment.read_bytes()
+                return {"Succeeded": True, "MailId": "id"}
+
+            with (
+                patch("ft_pargar.fingerprint", side_effect=AssertionError("second hash pass")),
+                patch.object(self.client, "_send_multipart", side_effect=capture),
+            ):
+                self.client.send_file(
+                    source,
+                    {"Contactid": "s"},
+                    [{"Contactid": "r"}],
+                    "{filename}",
+                    expected_sha256=expected_hash,
+                )
+
+        self.assertEqual(captured["bytes"], original_bytes)
+
+    def test_zip_hash_mismatch_fails_closed_and_removes_temporary_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "already.zip"
+            source.write_bytes(b"zip bytes")
+            temporary_paths = []
+            create_temporary = tempfile.NamedTemporaryFile
+
+            def tracked_temporary(*args, **kwargs):
+                handle = create_temporary(*args, **kwargs)
+                temporary_paths.append(Path(handle.name))
+                return handle
+
+            with (
+                patch("ft_pargar.tempfile.NamedTemporaryFile", side_effect=tracked_temporary),
+                patch.object(self.client, "_send_multipart") as send,
+                self.assertRaises(PargarError),
+            ):
+                self.client.send_file(
+                    source,
+                    {"Contactid": "s"},
+                    [{"Contactid": "r"}],
+                    "{filename}",
+                    expected_sha256="0" * 64,
+                )
+
+        send.assert_not_called()
+        self.assertTrue(temporary_paths)
+        self.assertFalse(any(path.exists() for path in temporary_paths))
+
+    def test_zip_copy_error_removes_temporary_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "already.zip"
+            source.write_bytes(b"zip bytes")
+            expected_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+            temporary_paths = []
+            create_temporary = tempfile.NamedTemporaryFile
+            open_path = Path.open
+
+            def tracked_temporary(*args, **kwargs):
+                handle = create_temporary(*args, **kwargs)
+                temporary_paths.append(Path(handle.name))
+                return handle
+
+            def fail_source_read(path, *args, **kwargs):
+                if path == source and args and args[0] == "rb":
+                    raise OSError("read failed")
+                return open_path(path, *args, **kwargs)
+
+            with (
+                patch("ft_pargar.tempfile.NamedTemporaryFile", side_effect=tracked_temporary),
+                patch.object(Path, "open", autospec=True, side_effect=fail_source_read),
+                patch.object(self.client, "_send_multipart") as send,
+                self.assertRaises(OSError),
+            ):
+                self.client.send_file(
+                    source,
+                    {"Contactid": "s"},
+                    [{"Contactid": "r"}],
+                    "{filename}",
+                    expected_sha256=expected_hash,
+                )
+
+        send.assert_not_called()
+        self.assertTrue(temporary_paths)
+        self.assertFalse(any(path.exists() for path in temporary_paths))
+
     def test_temporary_files_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "partial.part"
